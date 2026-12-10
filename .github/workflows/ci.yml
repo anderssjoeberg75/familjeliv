@@ -1,0 +1,24 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest --cov --cov-report=term-missing
+      - run: node --test static/lib/*.test.js
+      - name: TDD-vakt
+        if: github.event_name == 'pull_request'
+        run: python scripts/check_tests_accompany_changes.py origin/${{ github.base_ref }}

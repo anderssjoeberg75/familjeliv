@@ -4,12 +4,22 @@
   const QS = window.FLQuickSort;
   const view = document.getElementById('view');
   const dialog = document.getElementById('dialog');
-  const state = { me: null, members: [], week: D.isoWeekString(new Date()), noteTab: 'note' };
+  const now0 = new Date();
+  const state = { me: null, members: [], week: D.isoWeekString(now0), month: { year: now0.getFullYear(), month: now0.getMonth() }, calMode: 'month' };
 
   // ---- helpers --------------------------------------------------------------
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const today = () => new Date();
   const initials = (name) => name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
+
+  const colorOf = (who) => {
+    const m = state.members.find((x) => x.name === who);
+    return /^#[0-9A-Fa-f]{6}$/.test(m && m.color) ? m.color : '#8E9AB0';
+  };
+  const evChip = (e, compact = false) => `<div class="ev" data-ev="${e.id}" data-date="${e.date}" style="--c:${colorOf(e.who)}">`
+    + `${e.time && e.date === e.start_date ? `<span class="t">${esc(e.time)}${e.end_time && !compact ? '–' + esc(e.end_time) : ''}</span>` : ''}`
+    + `${e.recurring ? '<span class="rep" title="Återkommande">↻</span> ' : ''}${esc(e.title)}`
+    + `${e.who ? ` <span class="who">· ${esc(e.who)}</span>` : ''}</div>`;
 
   async function api(path, opts = {}) {
     const res = await fetch(path, {
@@ -131,38 +141,67 @@
       const label = opts.relative ? D.dayLabel(date, today()) : D.WEEKDAYS[date.getDay()];
       return `<div class="day ${iso === t ? 'today-col' : ''} ${[0, 6].includes(date.getDay()) ? 'weekend' : ''}">
         <div class="row" style="justify-content:space-between"><span class="dname">${esc(label)}</span><span class="ddate">${date.getDate()}/${date.getMonth() + 1}</span></div>
-        ${evs.map((e) => `<div class="ev" data-ev="${e.id}">${e.time ? `<span class="t">${esc(e.time)}</span>` : ''}${esc(e.title)}${e.who ? ` <span class="who">· ${esc(e.who)}</span>` : ''}</div>`).join('')}
+        ${evs.map((e) => evChip(e)).join('')}
       </div>`;
     }).join('')}</div>`;
   }
 
-  function eventDialog(ev = {}) {
+  const REPEAT_OPTS = [['none', 'Upprepas inte'], ['daily', 'Varje dag'], ['weekly', 'Varje vecka'],
+    ['biweekly', 'Varannan vecka'], ['monthly', 'Varje månad'], ['yearly', 'Varje år']];
+
+  function eventDialog(ev = {}, occurrence = null) {
+    const series = ev.series_date || ev.date || D.toISO(today());
     openDialog(`
       <h2>${ev.id ? 'Ändra händelse' : 'Ny händelse'}</h2>
+      ${ev.recurring ? `<p class="dim" style="margin-top:-8px">↻ ${esc(D.repeatLabel(ev.repeat, D.parseISO(series)))} – ändringar gäller hela serien.</p>` : ''}
       <form>
-        <label class="field">Vad<input class="input" name="title" required value="${esc(ev.title || '')}"></label>
+        <label class="field">Vad<input class="input" name="title" required value="${esc(ev.title || '')}" placeholder="t.ex. Gympa, tandläkare, julbord"></label>
         <div class="row">
-          <label class="field grow">Datum<input class="input" type="date" name="date" required value="${esc(ev.date || D.toISO(today()))}"></label>
-          <label class="field grow">Tid (valfri)<input class="input" type="time" name="time" value="${esc(ev.time || '')}"></label>
+          <label class="field grow">Datum<input class="input" type="date" name="date" required value="${esc(series)}"></label>
+          <label class="field grow">Från (tid)<input class="input" type="time" name="time" value="${esc(ev.time || '')}"></label>
+          <label class="field grow">Till (tid)<input class="input" type="time" name="end_time" value="${esc(ev.end_time || '')}"></label>
         </div>
-        <label class="field">Vem<select class="input" name="who"><option value="">Hela familjen</option>
-          ${state.members.map((m) => `<option ${m.name === ev.who ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
         <div class="row">
-          ${ev.id ? '<button type="button" class="btn danger" id="del-ev">Ta bort</button>' : ''}
+          <label class="field grow">Slutdatum (flera dagar)<input class="input" type="date" name="end_date" value="${esc(ev.end_date || '')}"></label>
+          <label class="field grow">Plats<input class="input" name="place" value="${esc(ev.place || '')}"></label>
+        </div>
+        <div class="row">
+          <label class="field grow">Vem<select class="input" name="who"><option value="">Hela familjen</option>
+            ${state.members.map((m) => `<option ${m.name === ev.who ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
+          <label class="field grow">Upprepa<select class="input" name="repeat">
+            ${REPEAT_OPTS.map(([v, l]) => `<option value="${v}" ${v === (ev.repeat || 'none') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="field grow">Upprepa till och med<input class="input" type="date" name="repeat_until" value="${esc(ev.repeat_until || '')}"></label>
+        </div>
+        <div class="row">
+          ${ev.id && ev.recurring && occurrence ? '<button type="button" class="btn danger" id="skip-ev">Ta bort detta tillfälle</button>' : ''}
+          ${ev.id ? `<button type="button" class="btn danger" id="del-ev">${ev.recurring ? 'Ta bort hela serien' : 'Ta bort'}</button>` : ''}
           <span class="grow"></span>
           <button type="button" class="btn ghost" data-close>Avbryt</button><button class="btn">Spara</button>
         </div>
       </form>`, async (fd) => {
-      const body = { title: fd.get('title'), date: fd.get('date'), time: fd.get('time') || null, who: fd.get('who') };
+      const v = (k) => fd.get(k) || null;
+      const body = { title: fd.get('title'), date: fd.get('date'), time: v('time'), end_time: v('end_time'),
+        end_date: v('end_date'), place: fd.get('place'), who: fd.get('who'), repeat: fd.get('repeat'),
+        repeat_until: v('repeat_until') };
       await api(ev.id ? `/api/events/${ev.id}` : '/api/events', { method: ev.id ? 'PUT' : 'POST', body });
     });
     const del = dialog.querySelector('#del-ev');
-    if (del) del.addEventListener('click', async () => { await api(`/api/events/${ev.id}`, { method: 'DELETE' }); dialog.close(); render(); });
+    if (del) del.addEventListener('click', async () => {
+      if (ev.recurring && !confirm(`Ta bort alla tillfällen av "${ev.title}"?`)) return;
+      await api(`/api/events/${ev.id}`, { method: 'DELETE' }); dialog.close(); render();
+    });
+    const skip = dialog.querySelector('#skip-ev');
+    if (skip) skip.addEventListener('click', async () => {
+      await api(`/api/events/${ev.id}/skip`, { method: 'POST', body: { date: occurrence } }); dialog.close(); toast('Tillfället borttaget'); render();
+    });
   }
 
   function bindEvents(root, events) {
-    root.querySelectorAll('[data-ev]').forEach((el) => el.addEventListener('click', () =>
-      eventDialog(events.find((e) => String(e.id) === el.dataset.ev))));
+    root.querySelectorAll('[data-ev]').forEach((el) => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const ev = events.find((x) => String(x.id) === el.dataset.ev && x.date === el.dataset.date);
+      eventDialog(ev, ev.start_date);
+    }));
   }
 
   // ---- views ---------------------------------------------------------------------------
@@ -201,7 +240,7 @@
           <div class="hello">${esc(D.greeting(now.getHours()))}, ${esc(state.me.name)}</div>
           <h1>${esc(D.swedishLongDate(now))}</h1>
           <div class="row">
-            <span class="pill week">Vecka ${D.isoWeek(now).week}</span>
+            <span class="pill wk">Vecka ${D.isoWeek(now).week}</span>
             <span class="pill count">🎉 ${esc(cel.name)} ${cel.days === 0 ? 'idag!' : `om ${cel.days} ${cel.days === 1 ? 'dag' : 'dagar'}`}</span>
           </div>
         </div>
@@ -259,17 +298,53 @@
   }
 
   async function calendar() {
-    const dates = D.weekDates(state.week);
-    const { events } = await api(`/api/events?start=${D.toISO(dates[0])}&end=${D.toISO(dates[6])}`);
+    const t = D.toISO(today());
+    let dates, title;
+    if (state.calMode === 'month') {
+      dates = D.monthGrid(state.month.year, state.month.month);
+      title = `${D.MONTHS[state.month.month]} ${state.month.year}`;
+    } else {
+      dates = D.weekDates(state.week);
+      title = `Vecka ${Number(state.week.split('-W')[1])}`;
+    }
+    const { events } = await api(`/api/events?start=${D.toISO(dates[0])}&end=${D.toISO(dates[dates.length - 1])}`);
+    const legend = state.members.map((m) => `<span class="legend"><i style="--c:${colorOf(m.name)}"></i>${esc(m.name)}</span>`).join('');
+    const body = state.calMode === 'month'
+      ? `<div class="month-head">${['Mån', 'Tis', 'Ons', 'Tor', 'Fre', 'Lör', 'Sön'].map((d) => `<span>${d}</span>`).join('')}</div>
+         <div class="month">${dates.map((d) => {
+           const iso = D.toISO(d);
+           const evs = events.filter((e) => e.date === iso);
+           const other = d.getMonth() !== state.month.month;
+           return `<div class="mcell ${other ? 'other' : ''} ${iso === t ? 'today-col' : ''} ${[0, 6].includes(d.getDay()) ? 'weekend' : ''}" data-day="${iso}">
+             <span class="mnum">${d.getDate()}</span>${evs.slice(0, 4).map((e) => evChip(e, true)).join('')}
+             ${evs.length > 4 ? `<span class="more">+${evs.length - 4} till</span>` : ''}</div>`;
+         }).join('')}</div>`
+      : eventsWeekHTML(dates, events);
     view.innerHTML = `<section class="glass card">
-      <div class="card-head"><span>📅</span><h2>Kalender</h2><span class="badge">v. ${state.week.split('-W')[1]}</span><span class="spacer"></span>
-        <button class="btn ghost icon" id="prev" aria-label="Föregående vecka">‹</button>
+      <div class="card-head"><span>📅</span><h2 class="cal-title">${esc(title)}</h2><span class="spacer"></span>
+        <div class="seg"><button class="${state.calMode === 'month' ? 'on' : ''}" data-mode="month">Månad</button><button class="${state.calMode === 'week' ? 'on' : ''}" data-mode="week">Vecka</button></div>
+        <button class="btn ghost icon" id="prev" aria-label="Föregående">‹</button>
         <button class="btn ghost small" id="this">Idag</button>
-        <button class="btn ghost icon" id="next" aria-label="Nästa vecka">›</button>
+        <button class="btn ghost icon" id="next" aria-label="Nästa">›</button>
         <button class="btn small" id="add-ev">＋ Händelse</button></div>
-      ${eventsWeekHTML(dates, events)}</section>`;
-    bindWeekNav(); bindEvents(view, events);
+      ${body}
+      <div class="row" style="margin-top:14px">${legend}<span class="grow"></span><span class="dim" style="font-size:12px">Klicka på en dag för att lägga till · ↻ = återkommande</span></div>
+      </section>`;
+    view.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { state.calMode = b.dataset.mode; render(); }));
+    view.querySelector('#prev').addEventListener('click', () => step(-1));
+    view.querySelector('#next').addEventListener('click', () => step(1));
+    view.querySelector('#this').addEventListener('click', () => {
+      state.week = D.isoWeekString(today()); state.month = { year: today().getFullYear(), month: today().getMonth() }; render();
+    });
+    view.querySelectorAll('[data-day]').forEach((c) => c.addEventListener('click', () => eventDialog({ date: c.dataset.day })));
+    bindEvents(view, events);
     view.querySelector('#add-ev').addEventListener('click', () => eventDialog());
+  }
+
+  function step(n) {
+    if (state.calMode === 'month') state.month = D.shiftMonth(state.month, n);
+    else state.week = D.shiftWeek(state.week, n);
+    render();
   }
 
   function bindWeekNav() {
@@ -446,7 +521,7 @@
     const key = location.hash.replace(/^#\/?/, '');
     const [name, fn] = ROUTES[key] || ROUTES[''];
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === name));
-    try { await fn(); await refreshCounts(); } catch (e) { if (e.message !== '401') console.error(e); }
+    try { state.members = (await api('/api/users')).users; await fn(); await refreshCounts(); } catch (e) { if (e.message !== '401') console.error(e); }
   }
 
   async function boot() {

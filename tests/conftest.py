@@ -6,7 +6,9 @@ from app.main import create_app
 
 @pytest.fixture
 def app(tmp_path):
-    return create_app(db_path=str(tmp_path / "test.db"))
+    app = create_app(db_path=str(tmp_path / "test.db"))
+    yield app
+    app.state.db.close()
 
 
 @pytest.fixture

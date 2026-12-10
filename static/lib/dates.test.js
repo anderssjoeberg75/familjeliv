@@ -60,3 +60,29 @@ test('dayLabel', () => {
   assert.equal(D.dayLabel(d('2026-12-08'), today), 'Imorgon');
   assert.equal(D.dayLabel(d('2026-12-09'), today), 'Onsdag');
 });
+
+test('monthGrid is 6 weeks, Monday first, covering the month', () => {
+  const grid = D.monthGrid(2026, 11); // December 2026
+  assert.equal(grid.length, 42);
+  assert.equal(D.toISO(grid[0]), '2026-11-30');
+  assert.equal(D.toISO(grid[41]), '2027-01-10');
+  assert.ok(grid.some((x) => D.toISO(x) === '2026-12-31'));
+});
+
+test('monthGrid when the month starts on a Monday', () => {
+  assert.equal(D.toISO(D.monthGrid(2027, 1)[0]), '2027-02-01');
+});
+
+test('shiftMonth', () => {
+  assert.deepEqual(D.shiftMonth({ year: 2026, month: 11 }, 1), { year: 2027, month: 0 });
+  assert.deepEqual(D.shiftMonth({ year: 2027, month: 0 }, -1), { year: 2026, month: 11 });
+});
+
+test('repeatLabel', () => {
+  assert.equal(D.repeatLabel('weekly', D.parseISO('2026-12-03')), 'Varje torsdag');
+  assert.equal(D.repeatLabel('biweekly', D.parseISO('2026-12-03')), 'Varannan torsdag');
+  assert.equal(D.repeatLabel('monthly', D.parseISO('2026-12-03')), 'Den 3:e varje månad');
+  assert.equal(D.repeatLabel('yearly', D.parseISO('2026-12-03')), 'Varje år 3 december');
+  assert.equal(D.repeatLabel('daily', D.parseISO('2026-12-03')), 'Varje dag');
+  assert.equal(D.repeatLabel('none', D.parseISO('2026-12-03')), '');
+});

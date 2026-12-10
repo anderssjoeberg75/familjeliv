@@ -80,6 +80,29 @@
     return WEEKDAYS[d.getDay()];
   }
 
-  return { WEEKDAYS, MONTHS, toISO, parseISO, addDays, daysBetween, isoWeek, isoWeekString,
+  /** 42 dates (6 weeks, Monday first) for a month view. month is 0-based. */
+  function monthGrid(year, month) {
+    const first = new Date(year, month, 1, 12);
+    const start = addDays(first, -((first.getDay() + 6) % 7));
+    return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+  }
+
+  function shiftMonth({ year, month }, n) {
+    const d = new Date(year, month + n, 1, 12);
+    return { year: d.getFullYear(), month: d.getMonth() };
+  }
+
+  function repeatLabel(repeat, start) {
+    const wd = WEEKDAYS[start.getDay()].toLowerCase();
+    return {
+      daily: 'Varje dag',
+      weekly: `Varje ${wd}`,
+      biweekly: `Varannan ${wd}`,
+      monthly: `Den ${start.getDate()}:e varje månad`,
+      yearly: `Varje år ${start.getDate()} ${MONTHS[start.getMonth()]}`,
+    }[repeat] || '';
+  }
+
+  return { monthGrid, shiftMonth, repeatLabel, WEEKDAYS, MONTHS, toISO, parseISO, addDays, daysBetween, isoWeek, isoWeekString,
     weekDates, shiftWeek, swedishLongDate, greeting, midsummerEve, nextCelebration, dayLabel };
 });
