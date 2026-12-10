@@ -71,3 +71,20 @@ def test_old_hourly_format_also_works():
                "time_end": f"2026-12-10T{h:02d}:59:59+01:00"} for h, sek in enumerate(DAY)]
     s = summarize_prices(hourly, datetime(2026, 12, 10, 18, 30, tzinfo=TZ))
     assert s["now"] == 300
+
+
+def test_ore_rounds_negative_prices_half_away_from_zero():
+    """Bugg #9: int(x + 0.5) avrundade negativa priser fel (-2,0 öre blev -1)."""
+    from app.electricity import _ore
+    assert _ore(-0.016) == -2
+    assert _ore(0.016) == 2
+    assert _ore(-0.012) == -2   # -1,5 öre → -2
+    assert _ore(0.0) == 0
+
+
+def test_summarize_prices_empty_list_raises_no_prices():
+    """Bugg #9: en tom prislista kraschade med ValueError från min()."""
+    import pytest
+    from app.electricity import NoPrices
+    with pytest.raises(NoPrices):
+        summarize_prices([], datetime(2026, 12, 10, 12, tzinfo=ZoneInfo("Europe/Stockholm")))

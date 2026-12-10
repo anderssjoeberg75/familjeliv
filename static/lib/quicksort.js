@@ -19,10 +19,29 @@
   const MONTHNAME = re(`${L}(\\d{1,2})\\s+(${MONTHS.join('|')}|jan|feb|mar|apr|jun|jul|aug|sep|sept|okt|nov|dec)${R}`);
   const WEEKDAY = re(`${L}(?:på\\s+)?(${WEEKDAYS.join('|')})(?:\\s+(?:den\\s+)?(\\d{1,2})${R})?${R}`);
 
+  /** The date, or null if it does not exist (new Date() would roll 31/2 over to 3 March). */
+  function validDate(y, m, d) {
+    const x = new Date(y, m, d, 12);
+    return x.getFullYear() === y && x.getMonth() === m && x.getDate() === d ? x : null;
+  }
+
+  /** The next time day/month occurs, today included (29/2 waits for a leap year); null if never. */
   function inFuture(month, day, today) {
-    let d = new Date(today.getFullYear(), month, day, 12);
-    if (D.daysBetween(today, d) < 0) d = new Date(today.getFullYear() + 1, month, day, 12);
-    return d;
+    for (let y = today.getFullYear(); y <= today.getFullYear() + 8; y++) {
+      const d = validDate(y, month, day);
+      if (d && D.daysBetween(today, d) >= 0) return d;
+    }
+    return null;
+  }
+
+  /** The next date with this day of the month, today included, skipping months that lack it
+      ("den 31" in November is 31 December, not 1 December). */
+  function nextDayOfMonth(day, today) {
+    for (let i = 0; i < 12; i++) {
+      const d = validDate(today.getFullYear() + Math.floor((today.getMonth() + i) / 12), (today.getMonth() + i) % 12, day);
+      if (d && D.daysBetween(today, d) >= 0) return d;
+    }
+    return null;
   }
 
   /** Finds a single date (and maybe a time) in the text. Returns {date, time, rest} or null. */
@@ -35,21 +54,16 @@
       date = D.addDays(today, w.includes('över') ? 2 : w.includes('morgon') ? 1 : 0);
     } else if ((m = rest.match(NUMERIC))) {
       const day = +m[1], month = +m[2] - 1;
-      date = m[3] ? new Date(+(m[3].length === 2 ? '20' + m[3] : m[3]), month, day, 12) : inFuture(month, day, today);
+      date = m[3] ? validDate(+(m[3].length === 2 ? '20' + m[3] : m[3]), month, day) : inFuture(month, day, today);
     } else if ((m = rest.match(MONTHNAME))) {
       const key = m[2].toLowerCase().slice(0, 3);
       date = inFuture(MONTHS.findIndex((x) => x.startsWith(key)), +m[1], today);
     } else if ((m = rest.match(WEEKDAY))) {
-      if (m[2]) {
-        const day = +m[2];
-        date = new Date(today.getFullYear(), today.getMonth(), day, 12);
-        if (day < today.getDate()) date = new Date(today.getFullYear(), today.getMonth() + 1, day, 12);
-      } else {
-        const target = (WEEKDAYS.indexOf(m[1].toLowerCase()) + 1) % 7;
-        date = D.addDays(today, (target - today.getDay() + 7) % 7);
-      }
+      const target = (WEEKDAYS.indexOf(m[1].toLowerCase()) + 1) % 7;
+      if (m[2]) date = nextDayOfMonth(+m[2], today); // the day number wins over the weekday, as before
+      if (!date) date = D.addDays(today, (target - today.getDay() + 7) % 7);
     }
-    if (m) rest = rest.replace(m[0], ' ');
+    if (date) rest = rest.replace(m[0], ' ');
 
     let time = null;
     const t = rest.match(TIME);
@@ -101,7 +115,7 @@
   }
 
   function sortText(text, today = new Date(), members = []) {
-    return text.split(/[,\n]+/).map((p) => p.trim()).filter(Boolean)
+    return text.split(/\n+|(?<!\d),|,(?!\d)/).map((p) => p.trim()).filter(Boolean)
       .flatMap((p) => classify(p, today, members));
   }
 

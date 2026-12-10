@@ -5,9 +5,12 @@ from datetime import date, timedelta
 REPEATS = ("none", "daily", "weekly", "biweekly", "monthly", "yearly")
 
 
-def _add_months(start: date, months: int) -> date:
+def _add_months(start: date, months: int) -> date | None:
+    """None past the last representable date."""
     y, m = divmod(start.month - 1 + months, 12)
     year, month = start.year + y, m + 1
+    if year > date.max.year:
+        return None
     return date(year, month, min(start.day, calendar.monthrange(year, month)[1]))
 
 
@@ -30,6 +33,8 @@ def occurrences(start: date, repeat: str, range_start: date, range_end: date,
         d = first
         while d <= last:
             candidates.append(d)
+            if d > date.max - timedelta(days=step):
+                break
             d += timedelta(days=step)
     else:
         months = 1 if repeat == "monthly" else 12
@@ -38,7 +43,7 @@ def occurrences(start: date, repeat: str, range_start: date, range_end: date,
         candidates = []
         while True:
             d = _add_months(start, n)
-            if d > last:
+            if d is None or d > last:
                 break
             candidates.append(d)
             n += months

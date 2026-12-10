@@ -565,17 +565,17 @@
     const h = await api('/api/household');
     state.members = h.members;
     const admin = h.role === 'admin';
-    const link = `${location.origin}/login?kod=${encodeURIComponent(h.invite_code)}`;
+    const link = admin ? `${location.origin}/login?kod=${encodeURIComponent(h.invite_code)}` : '';
     view.innerHTML = `<section class="glass card">
       <div class="card-head"><span>🏡</span><h2>${esc(h.name)}</h2><span class="badge">${h.members.length} ${h.members.length === 1 ? 'medlem' : 'medlemmar'}</span><span class="spacer"></span>
         ${admin ? '<button class="btn ghost small" id="rename">Byt namn</button>' : ''}</div>
       <p class="dim" style="margin-top:-6px">🔒 All data i hushållet är krypterad med hushållets egen nyckel. Bara inloggade medlemmar kan läsa den.</p>
-      <div class="invite">
+      ${admin ? `<div class="invite">
         <div><div class="label">Inbjudningskod</div><div class="code mono" id="code">${esc(h.invite_code)}</div>
-          <p class="dim" style="font-size:13px;margin:6px 0 0">Ge koden eller länken till den som ska gå med. De skapar sin egen inloggning under <b>Gå med</b>.</p></div>
+          <p class="dim" style="font-size:13px;margin:6px 0 0">Ge koden eller länken till den som ska gå med. De skapar sin egen inloggning under <b>Gå med</b>. Koden byts automatiskt när någon tas bort ur hushållet.</p></div>
         <div class="row"><button class="btn ghost small" id="copy-code">Kopiera kod</button><button class="btn ghost small" id="copy-link">Kopiera länk</button>
-          ${admin ? '<button class="btn danger small" id="renew">Ny kod</button>' : ''}</div>
-      </div>
+          <button class="btn danger small" id="renew">Ny kod</button></div>
+      </div>` : '<p class="dim">Vill du bjuda in någon? Be en administratör om inbjudningskoden.</p>'}
       <h3 style="margin:24px 0 6px">Väder och elpris</h3>
       ${admin ? `<form class="row" id="settings-form">
           <label class="field grow">Ort<input class="input" name="city" value="${esc(h.settings.city || '')}" placeholder="t.ex. Linköping" autocomplete="address-level2"></label>
@@ -596,11 +596,28 @@
           <label class="field grow">E-post<input class="input" name="email" type="email" required></label>
           <label class="field grow">Lösenord<input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></label></div>
         <button class="btn">Lägg till</button>
-      </form>` : ''}</section>`;
+      </form>` : ''}
+      <h3 style="margin:24px 0 10px">Ditt konto</h3>
+      <form id="password-form">
+        <div class="row"><label class="field grow">Nuvarande lösenord<input class="input" name="current" type="password" required autocomplete="current-password"></label>
+          <label class="field grow">Nytt lösenord<input class="input" name="next" type="password" minlength="8" required autocomplete="new-password"></label></div>
+        <div class="row"><button class="btn">Byt lösenord</button><span class="grow"></span>
+          <button type="button" class="btn ghost" id="logout-all">Logga ut från alla enheter</button></div>
+      </form></section>`;
     const copy = async (text, msg) => { try { await navigator.clipboard.writeText(text); toast(msg); } catch (_) { toast(text); } };
+    view.querySelector('#password-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      await api('/api/auth/password', { method: 'POST', body: { current_password: f.current.value, new_password: f.next.value } });
+      f.reset(); toast('Lösenordet är bytt. Andra enheter har loggats ut.');
+    });
+    view.querySelector('#logout-all').addEventListener('click', async () => {
+      if (!confirm('Logga ut från alla enheter, även den här?')) return;
+      await api('/api/auth/logout-all', { method: 'POST' }); location.href = '/login';
+    });
+    if (!admin) return;
     view.querySelector('#copy-code').addEventListener('click', () => copy(h.invite_code, 'Koden kopierad'));
     view.querySelector('#copy-link').addEventListener('click', () => copy(link, 'Länken kopierad'));
-    if (!admin) return;
     view.querySelector('#settings-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const city = e.target.city.value.trim();
@@ -623,7 +640,7 @@
     view.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', async () => {
       const m = h.members.find((x) => String(x.id) === b.dataset.remove);
       if (!confirm(`Ta bort ${m.name} ur hushållet? Inloggningen slutar fungera. Det ${m.name} skrivit finns kvar.`)) return;
-      await api(`/api/household/members/${m.id}`, { method: 'DELETE' }); toast(`${m.name} borttagen`); render();
+      await api(`/api/household/members/${m.id}`, { method: 'DELETE' }); toast(`${m.name} borttagen – en ny inbjudningskod har skapats`); render();
     }));
     view.querySelector('#member-form').addEventListener('submit', async (e) => {
       e.preventDefault();

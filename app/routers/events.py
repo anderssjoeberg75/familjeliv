@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from app import crypto
 from app.auth import current_user
-from app.dates import parse_date
+from app.types import Text
+from app.dates import OUT_OF_RANGE, in_range, parse_date
 from app.recurrence import REPEATS, occurrences
 
 router = APIRouter(prefix="/api/events")
@@ -14,7 +15,7 @@ TIME = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
 class EventIn(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+    title: Text(200)
     date: date
     time: str | None = Field(default=None, pattern=TIME)
     end_date: date | None = None
@@ -28,6 +29,8 @@ class EventIn(BaseModel):
     def check(self):
         if self.repeat not in REPEATS:
             raise ValueError("Okänd upprepning")
+        if not all(in_range(d) for d in (self.date, self.end_date, self.repeat_until) if d):
+            raise ValueError(OUT_OF_RANGE)
         if self.end_date and self.end_date < self.date:
             raise ValueError("Slutdatum före startdatum")
         if self.end_date == self.date:

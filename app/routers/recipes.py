@@ -8,13 +8,14 @@ from pydantic import BaseModel, Field
 
 from app import crypto
 from app.auth import current_user
+from app.types import Text
 
 router = APIRouter(prefix="/api/recipes")
 FIELDS = ("name", "emoji", "ingredients", "instructions", "tags")
 
 
 class RecipeIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: Text(120)
     emoji: str = Field(default="", max_length=8)
     ingredients: list[str] = Field(default_factory=list, max_length=100)
     instructions: str = Field(default="", max_length=10000)
@@ -127,7 +128,11 @@ def update_recipe(rid: int, data: RecipeIn, request: Request, user=Depends(curre
 
 @router.delete("/{rid}", status_code=204)
 def delete_recipe(rid: int, request: Request, user=Depends(current_user)):
+    """Planned dinners with the recipe stay, as plain titles with the recipe's name."""
     db = request.app.state.db
-    get_owned(db, rid, user["household_id"])
-    db.execute("DELETE FROM recipes WHERE id = ?", (rid,))
+    name = read_fields(get_owned(db, rid, user["household_id"]), user["dek"])["name"]
+    with db.transaction():
+        db.execute("UPDATE meals SET title = ? WHERE household_id = ? AND recipe_id = ? AND title IS NULL",
+                   (crypto.enc(user["dek"], name), user["household_id"], rid))
+        db.execute("DELETE FROM recipes WHERE id = ?", (rid,))
     return Response(status_code=204)

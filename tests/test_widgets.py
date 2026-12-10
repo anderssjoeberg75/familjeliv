@@ -131,3 +131,14 @@ def test_electricity_upstream_failure_gives_502(client, user, fake_api):
 def test_widgets_require_login(client):
     assert client.get("/api/widgets/weather").status_code == 401
     assert client.get("/api/widgets/electricity").status_code == 401
+
+
+def test_electricity_empty_price_list_gives_502_and_is_not_cached(client, user, fake_api):
+    """Bugg #9: en tom prislista cachades i 30 minuter och gav 500 vid varje sidladdning."""
+    set_city(client)
+    fake_api["responses"]["elprisetjustnu"] = []
+    r = client.get("/api/widgets/electricity")
+    assert r.status_code == 502
+    assert "inte publicerat" in r.json()["detail"]
+    fake_api["responses"]["elprisetjustnu"] = quarter_prices(DAY)
+    assert client.get("/api/widgets/electricity").status_code == 200

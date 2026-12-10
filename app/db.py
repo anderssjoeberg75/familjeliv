@@ -1,4 +1,5 @@
 """SQLite connection and schema. Each entry in MIGRATIONS runs once, in order."""
+import contextlib
 import sqlite3
 import threading
 
@@ -119,6 +120,22 @@ MIGRATIONS = [
     """
     ALTER TABLE households ADD COLUMN settings_enc TEXT;
     """,
+    """
+    DELETE FROM meals WHERE title IS NULL AND recipe_id IS NULL;
+    """,
+    """
+    CREATE TABLE shopping_added_keys (
+        household_id INTEGER NOT NULL REFERENCES households(id),
+        source_key TEXT NOT NULL,
+        PRIMARY KEY (household_id, source_key)
+    );
+    INSERT OR IGNORE INTO shopping_added_keys (household_id, source_key)
+        SELECT household_id, source_key FROM shopping_items WHERE source_key IS NOT NULL;
+    """,
+    """
+    CREATE INDEX sessions_expires ON sessions (expires_at);
+    CREATE INDEX sessions_user ON sessions (user_id);
+    """,
 ]
 
 
@@ -142,11 +159,25 @@ class Result:
 
 class Database:
     """One SQLite connection shared by FastAPI's worker threads. sqlite3 objects are not safe to use
-    from several threads at once, so every statement runs under a lock and is read to the end."""
+    from several threads at once, so every statement runs under a lock and is read to the end.
+
+    Steps that belong together ("check, then write") run in transaction(): the lock is held until
+    COMMIT, so no other thread runs a statement in between. Do slow work (Argon2) before it."""
 
     def __init__(self, conn: sqlite3.Connection):
         self._conn = conn
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+
+    @contextlib.contextmanager
+    def transaction(self):
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield self
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
 
     def execute(self, sql: str, params=()) -> Result:
         with self._lock:
@@ -167,9 +198,10 @@ def connect(path: str) -> Database:
     return Database(conn)
 
 
-def migrate(conn: sqlite3.Connection) -> None:
+def migrate(conn: sqlite3.Connection, upto: int | None = None) -> None:
+    """Runs the migrations not yet run (only the first `upto`, for tests of a migration)."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
+    for i, sql in enumerate(MIGRATIONS[version:upto], start=version + 1):
         conn.executescript("BEGIN;" + sql + f"PRAGMA user_version = {i}; COMMIT;")
 
 

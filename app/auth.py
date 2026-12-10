@@ -11,6 +11,13 @@ from fastapi import HTTPException, Request
 from app import crypto
 
 COOKIE = "fl_session"
+# Over HTTPS the cookie gets the __Host- prefix: the browser then only accepts it with Secure, for
+# this exact host and path /, so a sibling subdomain cannot plant or overwrite it.
+SECURE_COOKIE = "__Host-" + COOKIE
+
+
+def cookie_name(request: Request) -> str:
+    return SECURE_COOKIE if request.app.state.secure_cookies else COOKIE
 SESSION_DAYS = 30
 _hasher = PasswordHasher()
 # Verified against when the email is unknown, so a wrong email takes as long as a wrong password.
@@ -18,12 +25,14 @@ _DUMMY_HASH = _hasher.hash("dummy-password")
 
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with crypto.ARGON2_SLOTS:
+        return _hasher.hash(password)
 
 
 def verify_password(password_hash: str, password: str) -> bool:
     try:
-        return _hasher.verify(password_hash, password)
+        with crypto.ARGON2_SLOTS:
+            return _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False
 
@@ -33,8 +42,11 @@ def _digest(token: str) -> str:
 
 
 def create_session(db, user_id: int, dek: bytes) -> str:
+    """A new session. Expired ones are deleted at the same time, so the table does not grow forever."""
     token = secrets.token_urlsafe(32)
-    expires = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(days=SESSION_DAYS)
+    db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now.isoformat(),))
     db.execute("INSERT INTO sessions (token_hash, user_id, expires_at, wrapped_key) VALUES (?, ?, ?, ?)",
                (_digest(token), user_id, expires.isoformat(), crypto.wrap(crypto.key_from_token(token), dek)))
     return token
@@ -42,6 +54,12 @@ def create_session(db, user_id: int, dek: bytes) -> str:
 
 def delete_session(db, token: str) -> None:
     db.execute("DELETE FROM sessions WHERE token_hash = ?", (_digest(token),))
+
+
+def delete_user_sessions(db, user_id: int, keep_token: str | None = None) -> None:
+    """Logs the user out everywhere (except, if given, the session with keep_token)."""
+    db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+               (user_id, _digest(keep_token) if keep_token else ""))
 
 
 def authenticate(db, email: str, password: str):
@@ -61,7 +79,7 @@ def public_user(row, dek: bytes) -> dict:
 def current_user(request: Request) -> dict:
     """FastAPI dependency: the logged-in user, or 401. user["dek"] is the household key, unlocked
     with the session cookie; it stays on the server."""
-    token = request.cookies.get(COOKIE)
+    token = request.cookies.get(cookie_name(request))
     db = request.app.state.db
     if token:
         row = db.execute(
