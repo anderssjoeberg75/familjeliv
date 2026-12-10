@@ -29,15 +29,20 @@ def to_dict(row, dek: bytes) -> dict:
 
 
 def insert_item(db, user, text: str, source: str = "", source_key: str | None = None):
+    """A new item, or None if one with this source_key has been added before – also when that item
+    has since been bought and cleared away (shopping_added_keys remembers it)."""
     dek = user["dek"]
     quantity, name = split_quantity(text)
-    cur = db.execute(
-        "INSERT OR IGNORE INTO shopping_items (household_id, name, quantity, category, source, source_key) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (user["household_id"], crypto.enc(dek, name), crypto.enc(dek, quantity), crypto.enc(dek, categorize(name)),
-         crypto.enc(dek, source), source_key))
-    if cur.rowcount == 0:
-        return None
+    values = (user["household_id"], crypto.enc(dek, name), crypto.enc(dek, quantity),
+              crypto.enc(dek, categorize(name)), crypto.enc(dek, source), source_key)
+    with db.transaction():
+        if source_key is not None and db.execute(
+                "INSERT OR IGNORE INTO shopping_added_keys (household_id, source_key) VALUES (?, ?)",
+                (user["household_id"], source_key)).rowcount == 0:
+            return None
+        cur = db.execute(
+            "INSERT INTO shopping_items (household_id, name, quantity, category, source, source_key) "
+            "VALUES (?, ?, ?, ?, ?, ?)", values)
     return to_dict(db.execute("SELECT * FROM shopping_items WHERE id = ?", (cur.lastrowid,)).fetchone(), dek)
 
 
@@ -66,8 +71,8 @@ def add_items(data: ItemIn, request: Request, user=Depends(current_user)):
 
 @router.post("/from-meals")
 def add_from_meals(request: Request, week: str | None = None, user=Depends(current_user)):
-    """Put the ingredients of the week's planned recipes on the list. Running it again adds nothing:
-    each (day, recipe, ingredient) has a source_key."""
+    """Put the ingredients of the week's planned recipes on the list. Running it again adds nothing,
+    not even after the items were bought and cleared: each (day, recipe, ingredient) has a source_key."""
     days = week_days(week or current_iso_week())
     db = request.app.state.db
     rows = db.execute(

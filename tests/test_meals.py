@@ -90,7 +90,7 @@ def test_migration_removes_empty_meal_rows(tmp_path):
     path = str(tmp_path / "old.db")
     conn = sqlite3.connect(path, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    database.migrate(conn, upto=len(database.MIGRATIONS) - 1)
+    database.migrate(conn, upto=9)  # before the clean-up migration
     conn.execute("INSERT INTO households (id, name) VALUES (1, 'x')")
     conn.execute("INSERT INTO meals (household_id, date, title, recipe_id) VALUES (1, '2026-12-11', NULL, NULL)")
     conn.execute("INSERT INTO meals (household_id, date, title, recipe_id) VALUES (1, '2026-12-12', 'v1:x', NULL)")

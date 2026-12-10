@@ -92,3 +92,47 @@ def test_decimal_comma_quantity_is_one_item(client, user):
     """Bugg #7: "1,5 dl grädde" blev två varor ("1" och "5 dl grädde")."""
     r = client.post("/api/shopping", json={"name": "1,5 dl grädde"})
     assert [(i["quantity"], i["name"]) for i in r.json()["items"]] == [("1,5 dl", "grädde")]
+
+
+def _plan_pasta(client, day="2026-12-12", ingredients=("pasta", "ost")):
+    rid = client.post("/api/recipes", json={"name": "Pasta", "ingredients": list(ingredients)}).json()["id"]
+    client.put(f"/api/meals/{day}", json={"recipe_id": rid})
+    return rid
+
+
+def _buy_everything(client):
+    for i in items(client):
+        client.patch(f"/api/shopping/{i['id']}", json={"checked": True})
+    client.delete("/api/shopping/checked")
+
+
+def test_from_meals_does_not_readd_after_clearing_checked(client, user):
+    """Bugg #13: efter "Rensa avbockade" lade "Hämta från middagar" till de redan köpta
+    ingredienserna igen, eftersom dubblettskyddet satt på själva varuraden."""
+    _plan_pasta(client)
+    assert client.post("/api/shopping/from-meals?week=2026-W50").json() == {"added": 2}
+    _buy_everything(client)
+    assert client.post("/api/shopping/from-meals?week=2026-W50").json() == {"added": 0}
+    assert items(client) == []
+
+
+def test_from_meals_adds_new_dinner_after_clearing(client, user):
+    _plan_pasta(client)
+    client.post("/api/shopping/from-meals?week=2026-W50")
+    _buy_everything(client)
+    _plan_pasta(client, day="2026-12-13", ingredients=("lax",))
+    assert client.post("/api/shopping/from-meals?week=2026-W50").json() == {"added": 1}
+    assert [i["name"] for i in items(client)] == ["lax"]
+
+
+def test_migration_remembers_keys_already_on_the_list(tmp_path):
+    """Bugg #13: nycklar för varor som redan ligger på listan förs över vid uppgradering."""
+    import sqlite3
+    from app import db as database
+    conn = sqlite3.connect(str(tmp_path / "old.db"), isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    database.migrate(conn, upto=10)
+    conn.execute("INSERT INTO households (id, name) VALUES (1, 'x')")
+    conn.execute("INSERT INTO shopping_items (household_id, name, category, source_key) VALUES (1, 'v1:a', 'v1:b', 'meal:k')")
+    database.migrate(conn)
+    assert [tuple(r) for r in conn.execute("SELECT household_id, source_key FROM shopping_added_keys")] == [(1, "meal:k")]

@@ -25,3 +25,16 @@ def test_meal_plan_is_private_to_household(client, user):
     client.put("/api/meals/2026-12-07", json={"title": "Tacos"})
     login_other_household(client)
     assert client.get("/api/meals?week=2026-W50").json()["days"][0]["title"] is None
+
+
+def test_added_shopping_keys_belong_to_household(app, client, user):
+    """Ny tabell shopping_added_keys (#13): varje hushåll har sina egna nycklar."""
+    rid = client.post("/api/recipes", json={"name": "Pasta", "ingredients": ["pasta"]}).json()["id"]
+    client.put("/api/meals/2026-12-12", json={"recipe_id": rid})
+    client.post("/api/shopping/from-meals?week=2026-W50")
+    login_other_household(client)
+    rid2 = client.post("/api/recipes", json={"name": "Pasta", "ingredients": ["pasta"]}).json()["id"]
+    client.put("/api/meals/2026-12-12", json={"recipe_id": rid2})
+    assert client.post("/api/shopping/from-meals?week=2026-W50").json() == {"added": 1}
+    rows = app.state.db.execute("SELECT DISTINCT household_id FROM shopping_added_keys").fetchall()
+    assert len(rows) == 2

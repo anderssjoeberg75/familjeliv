@@ -123,6 +123,15 @@ MIGRATIONS = [
     """
     DELETE FROM meals WHERE title IS NULL AND recipe_id IS NULL;
     """,
+    """
+    CREATE TABLE shopping_added_keys (
+        household_id INTEGER NOT NULL REFERENCES households(id),
+        source_key TEXT NOT NULL,
+        PRIMARY KEY (household_id, source_key)
+    );
+    INSERT OR IGNORE INTO shopping_added_keys (household_id, source_key)
+        SELECT household_id, source_key FROM shopping_items WHERE source_key IS NOT NULL;
+    """,
 ]
 
 
