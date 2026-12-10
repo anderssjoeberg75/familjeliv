@@ -4,20 +4,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app import auth, crypto, keys
+from app.types import Text
 
 router = APIRouter(prefix="/api")
 
 
 class Register(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
+    name: Text(80)
     email: str = Field(min_length=3, max_length=200, pattern=r"^[^@\s]+@[^@\s]+$")
     password: str = Field(min_length=8, max_length=200)
-    household: str = Field(default="Familjen", min_length=1, max_length=80)
+    household: Text(80) = "Familjen"
     invite_code: str | None = Field(default=None, max_length=40)
 
 
 class NewMember(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
+    name: Text(80)
     email: str = Field(min_length=3, max_length=200, pattern=r"^[^@\s]+@[^@\s]+$")
     password: str = Field(min_length=8, max_length=200)
 

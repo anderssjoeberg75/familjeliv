@@ -8,13 +8,14 @@ from pydantic import BaseModel, Field
 
 from app import crypto
 from app.auth import current_user
+from app.types import Text
 
 router = APIRouter(prefix="/api/recipes")
 FIELDS = ("name", "emoji", "ingredients", "instructions", "tags")
 
 
 class RecipeIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: Text(120)
     emoji: str = Field(default="", max_length=8)
     ingredients: list[str] = Field(default_factory=list, max_length=100)
     instructions: str = Field(default="", max_length=10000)

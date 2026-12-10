@@ -8,12 +8,13 @@ from app import crypto, external, keys
 from app.electricity import AREAS
 from app.weather import GEOCODE_URL, geocode_params, price_area_for
 from app.auth import current_user, public_user, require_admin
+from app.types import Text
 
 router = APIRouter(prefix="/api/household")
 
 
 class HouseholdPatch(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
+    name: Text(80)
 
 
 class SettingsIn(BaseModel):
