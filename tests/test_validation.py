@@ -37,3 +37,16 @@ def test_create_event_blank_title_is_rejected(client, user):
 ])
 def test_values_are_still_trimmed(client, user, path, body, field, expected):
     assert client.post(path, json=body).json()[field] == expected
+
+
+def test_overlong_ingredient_is_rejected(client, user):
+    """#22: en enskild ingrediens hade ingen längdgräns (bara hela kroppen, 1 MiB)."""
+    r = client.post("/api/recipes", json={"name": "X", "ingredients": ["a" * 201]})
+    assert r.status_code == 422
+    assert client.post("/api/recipes", json={"name": "X", "ingredients": ["a" * 200]}).status_code == 201
+
+
+def test_overlong_tag_is_rejected(client, user):
+    """#22: långa taggar förstörde tagg-knapparna i receptbanken för alla."""
+    assert client.post("/api/recipes", json={"name": "X", "tags": ["t" * 41]}).status_code == 422
+    assert client.post("/api/recipes", json={"name": "X", "tags": ["t" * 40]}).status_code == 201

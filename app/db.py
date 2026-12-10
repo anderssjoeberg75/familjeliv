@@ -191,6 +191,8 @@ class Database:
 def connect(path: str) -> Database:
     conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
     conn.row_factory = sqlite3.Row
+    # SQLite's lower()/LIKE only fold ASCII; this folds å, ä, ö too (recipe bank search).
+    conn.create_function("fl_lower", 1, lambda s: s.lower() if isinstance(s, str) else s, deterministic=True)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     migrate(conn)

@@ -5,6 +5,7 @@
   const W = window.FLWidgets;
   const E = window.FLErrors;
   const Inv = window.FLInvite;
+  const Pg = window.FLPaging;
   const view = document.getElementById('view');
   const dialog = document.getElementById('dialog');
   const now0 = new Date();
@@ -464,14 +465,20 @@
     });
   }
 
-  async function recipeBank() {
-    const params = new URLSearchParams();
+  async function loadBankPage(offset) {
+    const params = new URLSearchParams({ limit: '60', offset: String(offset) });
     if (state.bankQ) params.set('q', state.bankQ);
     if (state.bankTag) params.set('tag', state.bankTag);
-    const [{ recipes }, all] = await Promise.all([api(`/api/recipebank?${params}`), api('/api/recipebank')]);
-    const tags = [...new Set(all.recipes.flatMap((r) => r.tags))].sort((a, b) => a.localeCompare(b, 'sv'));
+    const page = await api(`/api/recipebank?${params}`);
+    const merged = Pg.mergePage(state.bankLoaded || [], page);
+    state.bankLoaded = merged.recipes; state.bankMore = merged.more; state.bankTotal = page.total;
+  }
+
+  async function recipeBank(opts = {}) {
+    const [{ tags, count }] = await Promise.all([api('/api/recipebank/tags'), opts.more ? null : loadBankPage(0)]);
+    const recipes = state.bankLoaded;
     view.innerHTML = `<section class="glass card">
-      <div class="card-head"><span>📚</span><h2>Receptbanken</h2><span class="badge">${all.recipes.length} recept</span><span class="spacer"></span>
+      <div class="card-head"><span>📚</span><h2>Receptbanken</h2><span class="badge">${count} recept</span><span class="spacer"></span>
         <button class="btn small" id="share-new">＋ Dela ett recept</button></div>
       <p class="dim" style="margin-top:-6px">Recept som alla användare kan se. Spara en kopia till era egna recept – den kan ni sedan ändra fritt.</p>
       <form class="row" id="bank-search" style="margin-bottom:12px"><input class="input grow" name="q" value="${esc(state.bankQ || '')}" placeholder="Sök på rätt, ingrediens eller tagg…" autocomplete="off"><button class="btn ghost">Sök</button></form>
@@ -485,6 +492,7 @@
           <div class="row" style="margin-top:auto"><button class="btn ghost small" data-open="${i}">Visa recept</button>
             ${!r.mine && !r.saved ? `<button class="btn small" data-save="${i}">＋ Spara</button>` : ''}</div></div>`).join('')}</div>`
         : '<p class="empty-state">Inga recept matchar sökningen.</p>'}
+      ${state.bankMore ? `<div class="row" style="justify-content:center;margin-top:16px"><button class="btn ghost" id="bank-more">Visa fler (${recipes.length} av ${state.bankTotal})</button></div>` : ''}
     </section>`;
     view.querySelector('#bank-search').addEventListener('submit', (e) => { e.preventDefault(); state.bankQ = e.target.q.value.trim(); render(); });
     view.querySelectorAll('[data-tag]').forEach((b) => b.addEventListener('click', () => { state.bankTag = b.dataset.tag; render(); }));
@@ -494,6 +502,10 @@
       await api(`/api/recipebank/${r.id}/save`, { method: 'POST' }); toast(`${r.name} sparat i era recept`); render();
     }));
     view.querySelector('#share-new').addEventListener('click', () => recipeDialog({ shared: true }));
+    const more = view.querySelector('#bank-more');
+    if (more) more.addEventListener('click', async () => {
+      more.disabled = true; await loadBankPage(state.bankLoaded.length); recipeBank({ more: true });
+    });
   }
 
   async function shopping() {

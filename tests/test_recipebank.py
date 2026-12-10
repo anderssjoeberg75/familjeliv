@@ -144,3 +144,50 @@ def test_other_households_shared_recipes_show_up_as_tips(client, user):
     tips = client.get("/api/recipes/suggestions?count=50").json()["suggestions"]
     hit = [t for t in tips if t["name"] == "Mormors currygryta"]
     assert hit and hit[0]["source"] == "tips" and hit[0]["id"] is not None
+
+
+# --- #22: tak för delade recept, paginering och taggar ---
+
+def test_shared_recipes_per_household_are_capped(client, user, monkeypatch):
+    """#22: ett hushåll kunde dela obegränsat många recept som alla användare sedan laddar ner."""
+    from app.routers import recipes
+    monkeypatch.setattr(recipes, "MAX_SHARED_PER_HOUSEHOLD", 3)
+    for i in range(3):
+        assert client.post("/api/recipes", json={**CURRY, "name": f"R{i}", "shared": True}).status_code == 201
+    r = client.post("/api/recipes", json={**CURRY, "name": "R3", "shared": True})
+    assert r.status_code == 422 and "högst 3" in r.json()["detail"]
+    rid = client.post("/api/recipes", json={**CURRY, "name": "Privat"}).json()["id"]
+    assert client.put(f"/api/recipes/{rid}", json={**CURRY, "name": "Privat", "shared": True}).status_code == 422
+    shared = next(r for r in client.get("/api/recipes").json()["recipes"] if r["shared"])
+    assert client.put(f"/api/recipes/{shared['id']}", json={**CURRY, "name": "R0 ny", "shared": True}).status_code == 200
+
+
+def test_bank_is_paginated_with_total(client, user):
+    page = client.get("/api/recipebank?limit=2").json()
+    assert len(page["recipes"]) == 2 and page["total"] >= 15
+    nxt = client.get("/api/recipebank?limit=2&offset=2").json()["recipes"]
+    assert [r["name"] for r in nxt] == [r["name"] for r in bank(client)[2:4]]
+
+
+def test_bank_default_and_max_limit(client, user):
+    assert client.get("/api/recipebank?limit=0").status_code == 422
+    assert client.get("/api/recipebank?limit=201").status_code == 422
+    assert client.get("/api/recipebank?offset=-1").status_code == 422
+
+
+def test_bank_search_and_tag_filter_in_sql_keep_swedish_case(client, user):
+    client.post("/api/recipes", json={**CURRY, "name": "Älggryta", "tags": ["Höst"], "ingredients": ["Älgfärs"],
+                                      "shared": True})
+    assert [r["name"] for r in bank(client, "?q=älg")] == ["Älggryta"]
+    assert [r["name"] for r in bank(client, "?q=ÄLGFÄRS")] == ["Älggryta"]
+    assert [r["name"] for r in bank(client, "?tag=höst")] == ["Älggryta"]
+    assert client.get("/api/recipebank?q=älg").json()["total"] == 1
+
+
+def test_bank_tags_endpoint(client, user):
+    client.post("/api/recipes", json={**CURRY, "tags": ["Barnvänligt", "zz-ovanlig"], "shared": True})
+    data = client.get("/api/recipebank/tags").json()
+    assert "zz-ovanlig" in data["tags"]
+    assert len({t.lower() for t in data["tags"]}) == len(data["tags"])
+    assert data["tags"] == sorted(data["tags"], key=str.lower)
+    assert data["count"] == client.get("/api/recipebank").json()["total"]
