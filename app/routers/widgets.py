@@ -31,8 +31,17 @@ def get_electricity(request: Request, user=Depends(current_user)):
         return {"configured": False}
     at = electricity.now()
     url = electricity.price_url(at, s["price_area"])
+
+    def load():
+        entries = external.get_json(url)
+        if not entries:  # an empty answer is not cached
+            raise electricity.NoPrices()
+        return entries
+
     try:
-        entries = cache.get_or_load(("price", url), PRICE_TTL, lambda: external.get_json(url))
+        entries = cache.get_or_load(("price", url), PRICE_TTL, load)
     except external.ExternalError:
         raise HTTPException(status_code=502, detail="Elpriset kunde inte hämtas just nu")
+    except electricity.NoPrices:
+        raise HTTPException(status_code=502, detail="Dagens elpris är inte publicerat än")
     return {"configured": True, "area": s["price_area"], **electricity.summarize_prices(entries, at)}
