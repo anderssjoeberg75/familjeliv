@@ -128,9 +128,17 @@ def create_event(data: EventIn, request: Request, user=Depends(current_user)):
 @router.put("/{eid}")
 def update_event(eid: int, data: EventIn, request: Request, user=Depends(current_user)):
     db = request.app.state.db
-    _row(db, eid, user["household_id"])
-    db.execute("UPDATE events SET title = ?, date = ?, time = ?, end_date = ?, end_time = ?, place = ?, "
-               "who = ?, repeat = ?, repeat_until = ? WHERE id = ?", (*_values(data, user["dek"]), eid))
+    values = _values(data, user["dek"])
+    with db.transaction():
+        old = _row(db, eid, user["household_id"])
+        # A new rhythm (start, repeat or length) makes old skipped dates meaningless: they would hide
+        # occurrences of the new series that nobody removed. Title, time, place, who and
+        # repeat_until do not change which days the series falls on, so skips stay then.
+        new = (data.date.isoformat(), data.repeat, data.end_date.isoformat() if data.end_date else None)
+        if new != (old["date"], old["repeat"], old["end_date"]):
+            db.execute("DELETE FROM event_skips WHERE event_id = ?", (eid,))
+        db.execute("UPDATE events SET title = ?, date = ?, time = ?, end_date = ?, end_time = ?, place = ?, "
+                   "who = ?, repeat = ?, repeat_until = ? WHERE id = ?", (*values, eid))
     return to_dict(_row(db, eid, user["household_id"]), user["dek"])
 
 

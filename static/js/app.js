@@ -152,7 +152,7 @@
     const series = ev.series_date || ev.date || D.toISO(today());
     openDialog(`
       <h2>${ev.id ? 'Ändra händelse' : 'Ny händelse'}</h2>
-      ${ev.recurring ? `<p class="dim" style="margin-top:-8px">↻ ${esc(D.repeatLabel(ev.repeat, D.parseISO(series)))} – ändringar gäller hela serien.</p>` : ''}
+      ${ev.recurring ? `<p class="dim" style="margin-top:-8px">↻ ${esc(D.repeatLabel(ev.repeat, D.parseISO(series)))} – ändringar gäller hela serien. Ändras datum eller upprepning kommer borttagna tillfällen tillbaka.</p>` : ''}
       <form>
         <label class="field">Vad<input class="input" name="title" required value="${esc(ev.title || '')}" placeholder="t.ex. Gympa, tandläkare, julbord"></label>
         <div class="row">
