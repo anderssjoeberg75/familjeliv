@@ -1,35 +1,42 @@
 (function () {
   const form = document.getElementById('login-form');
   const error = document.getElementById('auth-error');
-  let register = false;
+  const TEXT = {
+    login: ['Välkommen hem', 'Logga in för att se veckan, middagarna och inköpslistan.', 'Logga in'],
+    create: ['Skapa ert hushåll', 'Du blir hushållets administratör och får en inbjudningskod till resten av familjen.', 'Skapa hushåll'],
+    join: ['Gå med i ett hushåll', 'Skriv inbjudningskoden du fått och skapa din egen inloggning.', 'Gå med'],
+  };
+  let mode = 'login';
 
-  function setMode(isRegister) {
-    register = isRegister;
-    document.querySelectorAll('.register-only').forEach((el) => el.classList.toggle('hidden', !register));
-    document.getElementById('auth-title').textContent = register ? 'Skapa ert hushåll' : 'Välkommen hem';
-    document.getElementById('auth-sub').textContent = register
-      ? 'Du blir första medlemmen. Resten av familjen lägger du till sedan.'
-      : 'Logga in för att se veckan, middagarna och inköpslistan.';
-    document.getElementById('auth-submit').textContent = register ? 'Skapa konto' : 'Logga in';
-    document.getElementById('switch-text').textContent = register ? 'Har du redan ett konto?' : 'Ny här?';
-    document.getElementById('switch-mode').textContent = register ? 'Logga in' : 'Skapa ett hushåll';
-    form.password.autocomplete = register ? 'new-password' : 'current-password';
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+    form.querySelectorAll('.mode-create, .mode-join').forEach((el) => el.classList.toggle('hidden', !el.classList.contains('mode-' + m)));
+    const [title, sub, btn] = TEXT[m];
+    document.getElementById('auth-title').textContent = title;
+    document.getElementById('auth-sub').textContent = sub;
+    document.getElementById('auth-submit').textContent = btn;
+    form.password.autocomplete = m === 'login' ? 'current-password' : 'new-password';
     error.textContent = '';
   }
 
-  document.getElementById('switch-mode').addEventListener('click', () => setMode(!register));
+  document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.textContent = '';
     const body = { email: form.email.value.trim(), password: form.password.value };
-    if (register) {
+    if (mode !== 'login') {
       body.name = form.name.value.trim();
-      body.household = form.household.value.trim() || 'Familjen';
       if (!body.name) { error.textContent = 'Skriv ditt namn.'; return; }
       if (body.password.length < 8) { error.textContent = 'Lösenordet behöver minst 8 tecken.'; return; }
+      if (mode === 'create') body.household = form.household.value.trim() || 'Familjen';
+      if (mode === 'join') {
+        body.invite_code = form.invite_code.value.trim();
+        if (!body.invite_code) { error.textContent = 'Skriv inbjudningskoden.'; return; }
+      }
     }
-    const res = await fetch(register ? '/api/auth/register' : '/api/auth/login', {
+    const res = await fetch(mode === 'login' ? '/api/auth/login' : '/api/auth/register', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     if (res.ok) { location.href = '/'; return; }
@@ -38,5 +45,7 @@
       : res.status === 422 ? 'Kontrollera e-post och lösenord (minst 8 tecken).' : 'Något gick fel.';
   });
 
+  const code = new URLSearchParams(location.search).get('kod');
+  if (code) { setMode('join'); form.invite_code.value = code; } else setMode('login');
   fetch('/api/auth/me').then((r) => { if (r.ok) location.href = '/'; });
 })();

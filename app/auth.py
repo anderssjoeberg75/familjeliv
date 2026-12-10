@@ -1,4 +1,5 @@
-"""Passwords (Argon2id) and server-side sessions (random token, only its hash is stored)."""
+"""Passwords (Argon2id) and server-side sessions. The cookie holds a random token; the server keeps
+only its hash, plus the household key locked with a key derived from the token."""
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -6,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
 from fastapi import HTTPException, Request
+
+from app import crypto
 
 COOKIE = "fl_session"
 SESSION_DAYS = 30
@@ -29,11 +32,11 @@ def _digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_session(db, user_id: int) -> str:
+def create_session(db, user_id: int, dek: bytes) -> str:
     token = secrets.token_urlsafe(32)
     expires = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
-    db.execute("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
-               (_digest(token), user_id, expires.isoformat()))
+    db.execute("INSERT INTO sessions (token_hash, user_id, expires_at, wrapped_key) VALUES (?, ?, ?, ?)",
+               (_digest(token), user_id, expires.isoformat(), crypto.wrap(crypto.key_from_token(token), dek)))
     return token
 
 
@@ -49,19 +52,33 @@ def authenticate(db, email: str, password: str):
     return row if verify_password(row["password_hash"], password) else None
 
 
+def public_user(row, dek: bytes) -> dict:
+    """What the browser may see about a member (never the key)."""
+    return {"id": row["id"], "household_id": row["household_id"], "name": crypto.dec(dek, row["name"]),
+            "email": row["email"], "color": row["color"], "role": row["role"]}
+
+
 def current_user(request: Request) -> dict:
-    """FastAPI dependency: the logged-in user, or 401."""
+    """FastAPI dependency: the logged-in user, or 401. user["dek"] is the household key, unlocked
+    with the session cookie; it stays on the server."""
     token = request.cookies.get(COOKIE)
     db = request.app.state.db
     if token:
         row = db.execute(
-            "SELECT u.id, u.household_id, u.name, u.email, u.color, u.role, h.name AS household_name "
+            "SELECT u.*, h.name AS household_name, s.wrapped_key AS session_key "
             "FROM sessions s JOIN users u ON u.id = s.user_id JOIN households h ON h.id = u.household_id "
             "WHERE s.token_hash = ? AND s.expires_at > ?",
             (_digest(token), datetime.now(timezone.utc).isoformat()),
         ).fetchone()
         if row:
-            return dict(row)
+            try:
+                dek = crypto.unwrap(crypto.key_from_token(token), row["session_key"])
+            except Exception:
+                raise HTTPException(status_code=401, detail="Inte inloggad")
+            user = public_user(row, dek)
+            user["household_name"] = crypto.dec(dek, row["household_name"])
+            user["dek"] = dek
+            return user
     raise HTTPException(status_code=401, detail="Inte inloggad")
 
 

@@ -23,7 +23,9 @@ def test_creator_is_admin_of_new_household(client, user):
     h = household(client)
     assert h["name"] == "Familjen Svensson"
     assert h["role"] == "admin"
-    assert len(h["invite_code"]) == 8
+    # Changed with encryption: the code is a 4-character household id + a 10-character secret
+    # that unlocks the household key, e.g. "K7PQ-M3XRT9WZAB".
+    assert len(h["invite_code"]) == 15 and h["invite_code"][4] == "-"
     assert [m["name"] for m in h["members"]] == ["Johanna"]
     assert h["members"][0]["role"] == "admin"
 

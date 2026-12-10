@@ -13,5 +13,7 @@ Projektet arbetar test-först. Hela guiden: document/TDD.md.
 
 - `app/` – FastAPI. `main.py` (app-fabrik), `db.py` (SQLite + migreringar, trådsäker), `auth.py` (Argon2id + sessioner), `routers/` (ett API per område), rena hjälpmoduler (`recurrence.py`, `shopping_logic.py`, `dates.py`, `catalog.py`).
 - All data är knuten till ett hushåll (`household_id`). Varje endpoint filtrerar på inloggad användares hushåll – skriv ett isoleringstest för nya tabeller.
+- Allt innehåll krypteras med hushållets nyckel: `user["dek"]` från `current_user`, `crypto.enc`/`crypto.dec`. Lägg nya textfält i `tests/test_encryption.py` (de får inte synas i databasen). Bara sådant som måste sökas/sorteras i SQL (datum, tider, flaggor) och delade receptbanksrecept lagras okrypterat. `dek` får aldrig skickas till webbläsaren.
+- Nyckelhantering: `app/crypto.py` (AES-GCM, Argon2id, HKDF) och `app/keys.py` (lösenord, inbjudningskod).
 - Ny tabell/kolumn = ny post sist i `MIGRATIONS` i `app/db.py`. Ändra aldrig en befintlig migrering.
 - `static/` – ramverksfri frontend. All användartext går genom `esc()` innan den hamnar i `innerHTML`.

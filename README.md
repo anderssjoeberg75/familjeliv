@@ -5,6 +5,34 @@ en egen familjekalender, anteckningar, idéer och meddelanden – med inloggning
 Färgsättningen kommer från HealthChats "Athletic"-tema (mörk utomhusbakgrund, glaskort,
 blå→violett gradient).
 
+## Hushåll och inloggning
+
+- **Skapa hushåll** – den som skapar hushållet blir administratör och får en inbjudningskod
+  (t.ex. `C22Z-YSUPBH82WN`) och en länk.
+- **Gå med** – övriga i familjen skapar sin egen inloggning med koden/länken och kopplas till hushållet.
+- Administratören kan byta hushållets namn, ta fram en ny kod (den gamla slutar fungera), lägga till
+  medlemmar direkt, göra medlemmar till administratörer och ta bort medlemmar.
+
+## Kryptering
+
+All hushållsdata krypteras så att bara hushållets medlemmar kan läsa den (kuvertkryptering,
+samma modell som HealthChat):
+
+- Varje hushåll har en egen slumpad **datanyckel**. Allt innehåll – recept, middagar, inköpslista,
+  händelser, anteckningar, meddelanden, medlemmarnas namn och hushållets namn – krypteras med den
+  (AES-256-GCM).
+- Datanyckeln lagras aldrig i klartext, bara inlåst: med varje medlems **lösenord** (Argon2id),
+  med den hemliga delen av **inbjudningskoden** (Argon2id), och under en inloggning med
+  **sessionscookien** (servern sparar bara en hash av cookien). En kopia av databasen räcker
+  alltså inte för att läsa något.
+- Det som *inte* krypteras: e-postadresser (behövs för att hitta kontot vid inloggning), datum,
+  tider, upprepningsregler och avbockningar (behövs för att söka i kalendern), samt recept som
+  medvetet delats i den gemensamma **receptbanken**.
+- **Glömt lösenord kan inte återställas** – då går nyckeln inte att låsa upp. En administratör kan
+  i stället lägga till personen igen. När en medlem tas bort raderas dennes inlåsta nyckel.
+- Databaser skapade före krypteringen kan inte uppgraderas: radera `data/familjeliv.db` och skapa
+  hushållet på nytt.
+
 ## Funktioner
 
 - **Översikt** – dagens datum, veckonummer, nedräkning till nästa högtid, ikvällens middag,
@@ -56,4 +84,4 @@ Projektet skrivs test-först – se [document/TDD.md](document/TDD.md) och [CLAU
 ## Teknik
 
 FastAPI · SQLite (stdlib `sqlite3`, migreringar i `app/db.py`) · Argon2id-hashade lösenord ·
-serversessioner i httpOnly-cookie · ramverksfri HTML/CSS/JS.
+AES-256-GCM-krypterad hushållsdata · serversessioner i httpOnly-cookie · ramverksfri HTML/CSS/JS.

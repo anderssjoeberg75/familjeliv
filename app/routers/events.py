@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
+from app import crypto
 from app.auth import current_user
 from app.dates import parse_date
 from app.recurrence import REPEATS, occurrences
@@ -51,10 +52,15 @@ def _row(db, eid: int, household_id: int):
     return row
 
 
-def to_dict(row) -> dict:
+ENCRYPTED = ("title", "place", "who")
+
+
+def to_dict(row, dek: bytes) -> dict:
     d = dict(row)
     d.pop("household_id", None)
     d.pop("created_at", None)
+    for k in ENCRYPTED:
+        d[k] = crypto.dec(dek, d[k])
     return d
 
 
@@ -79,21 +85,22 @@ def list_events(start: str, end: str, request: Request, user=Depends(current_use
         first = date.fromisoformat(r["date"])
         span = (date.fromisoformat(r["end_date"]) - first).days if r["end_date"] else 0
         until = date.fromisoformat(r["repeat_until"]) if r["repeat_until"] else None
+        event = to_dict(r, user["dek"])
         for occ in occurrences(first, r["repeat"], s - timedelta(days=span), e, until=until,
                                skipped=_skips(db, r["id"]) if r["repeat"] != "none" else set()):
             for i in range(span + 1):
                 day = occ + timedelta(days=i)
                 if s <= day <= e:
-                    out.append({**to_dict(r), "date": day.isoformat(), "start_date": occ.isoformat(),
+                    out.append({**event, "date": day.isoformat(), "start_date": occ.isoformat(),
                                 "series_date": r["date"], "recurring": r["repeat"] != "none"})
     out.sort(key=lambda x: (x["date"], x["time"] is not None, x["time"] or "", x["id"]))
     return {"events": out}
 
 
-def _values(data: EventIn):
-    return (data.title.strip(), data.date.isoformat(), data.time,
-            data.end_date.isoformat() if data.end_date else None, data.end_time, data.place.strip(),
-            data.who.strip(), data.repeat, data.repeat_until.isoformat() if data.repeat_until else None)
+def _values(data: EventIn, dek: bytes):
+    return (crypto.enc(dek, data.title.strip()), data.date.isoformat(), data.time,
+            data.end_date.isoformat() if data.end_date else None, data.end_time, crypto.enc(dek, data.place.strip()),
+            crypto.enc(dek, data.who.strip()), data.repeat, data.repeat_until.isoformat() if data.repeat_until else None)
 
 
 @router.post("", status_code=201)
@@ -102,8 +109,8 @@ def create_event(data: EventIn, request: Request, user=Depends(current_user)):
     eid = db.execute(
         "INSERT INTO events (title, date, time, end_date, end_time, place, who, repeat, repeat_until, "
         "household_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (*_values(data), user["household_id"])).lastrowid
-    return to_dict(_row(db, eid, user["household_id"]))
+        (*_values(data, user["dek"]), user["household_id"])).lastrowid
+    return to_dict(_row(db, eid, user["household_id"]), user["dek"])
 
 
 @router.put("/{eid}")
@@ -111,8 +118,8 @@ def update_event(eid: int, data: EventIn, request: Request, user=Depends(current
     db = request.app.state.db
     _row(db, eid, user["household_id"])
     db.execute("UPDATE events SET title = ?, date = ?, time = ?, end_date = ?, end_time = ?, place = ?, "
-               "who = ?, repeat = ?, repeat_until = ? WHERE id = ?", (*_values(data), eid))
-    return to_dict(_row(db, eid, user["household_id"]))
+               "who = ?, repeat = ?, repeat_until = ? WHERE id = ?", (*_values(data, user["dek"]), eid))
+    return to_dict(_row(db, eid, user["household_id"]), user["dek"])
 
 
 @router.post("/{eid}/skip", status_code=204)

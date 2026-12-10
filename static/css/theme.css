@@ -259,6 +259,14 @@ label.check input { width: 18px; height: 18px; accent-color: var(--frame-accent)
 .ingredients { padding-left: 20px; color: var(--text-muted); line-height: 1.7; }
 .instructions { color: var(--text-muted); line-height: 1.6; white-space: pre-line; }
 dialog { max-height: 90vh; overflow-y: auto; }
+.invite {
+  display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 14px;
+  padding: 18px 20px; border-radius: var(--radius-md); background: rgba(34, 229, 199, 0.07); border: 1px dashed rgba(34, 229, 199, 0.45);
+}
+.invite .label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); }
+.invite .code { font-size: 26px; letter-spacing: 0.12em; color: var(--frame-accent); margin-top: 4px; }
+.auth-tabs { display: flex; width: 100%; margin: 4px 0 18px; }
+.auth-tabs button { flex: 1; white-space: nowrap; padding: 6px 8px; }
 .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
 .empty-state { text-align: center; padding: 30px 10px; color: var(--text-dim); }
 

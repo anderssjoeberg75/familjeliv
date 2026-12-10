@@ -12,21 +12,28 @@
   <div class="auth-wrap">
     <section class="auth glass">
       <div class="brand"><span class="brand-mark">🏡</span> Familjeliv</div>
+      <div class="seg auth-tabs" role="tablist">
+        <button type="button" data-mode="login" class="on">Logga in</button>
+        <button type="button" data-mode="create">Skapa hushåll</button>
+        <button type="button" data-mode="join">Gå med</button>
+      </div>
       <h1 id="auth-title">Välkommen hem</h1>
-      <p class="muted" id="auth-sub">Logga in för att se veckan, middagarna och inköpslistan.</p>
+      <p class="muted" id="auth-sub"></p>
       <form id="login-form" novalidate>
-        <label class="field register-only hidden">Ditt namn
+        <label class="field mode-create mode-join hidden">Ditt namn
           <input class="input" name="name" autocomplete="name"></label>
-        <label class="field register-only hidden">Hushållets namn
+        <label class="field mode-create hidden">Hushållets namn
           <input class="input" name="household" placeholder="Familjen Svensson"></label>
+        <label class="field mode-join hidden">Inbjudningskod
+          <input class="input mono" name="invite_code" placeholder="ABCD-EFGHJKMNPQ" autocomplete="off"></label>
         <label class="field">E-post
           <input class="input" name="email" type="email" autocomplete="email" required></label>
         <label class="field">Lösenord
           <input class="input" name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+        <p class="dim mode-create mode-join hidden" style="font-size:12px">🔒 Hushållets data krypteras med en nyckel som bara låses upp med era lösenord. Glömt lösenord går inte att återställa – en administratör kan lägga till dig igen.</p>
         <p class="error" id="auth-error" role="alert"></p>
         <button class="btn" type="submit" id="auth-submit" style="width:100%">Logga in</button>
       </form>
-      <p class="switch"><span id="switch-text">Ny här?</span> <button type="button" id="switch-mode">Skapa ett hushåll</button></p>
     </section>
   </div>
   <script src="/static/js/login.js"></script>

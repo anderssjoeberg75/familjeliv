@@ -521,18 +521,53 @@
   }
 
   async function users() {
-    const { users: list } = await api('/api/users');
-    state.members = list;
+    const h = await api('/api/household');
+    state.members = h.members;
+    const admin = h.role === 'admin';
+    const link = `${location.origin}/login?kod=${encodeURIComponent(h.invite_code)}`;
     view.innerHTML = `<section class="glass card">
-      <div class="card-head"><span>👨‍👩‍👧</span><h2>Familjen</h2><span class="badge">${list.length}</span></div>
-      <ul class="list">${list.map((u) => `<li><span class="avatar">${esc(initials(u.name))}</span><span class="grow"><b>${esc(u.name)}</b><br><span class="src">${esc(u.email)}</span></span></li>`).join('')}</ul>
-      <h3 style="margin:24px 0 10px">Lägg till familjemedlem</h3>
+      <div class="card-head"><span>🏡</span><h2>${esc(h.name)}</h2><span class="badge">${h.members.length} ${h.members.length === 1 ? 'medlem' : 'medlemmar'}</span><span class="spacer"></span>
+        ${admin ? '<button class="btn ghost small" id="rename">Byt namn</button>' : ''}</div>
+      <p class="dim" style="margin-top:-6px">🔒 All data i hushållet är krypterad med hushållets egen nyckel. Bara inloggade medlemmar kan läsa den.</p>
+      <div class="invite">
+        <div><div class="label">Inbjudningskod</div><div class="code mono" id="code">${esc(h.invite_code)}</div>
+          <p class="dim" style="font-size:13px;margin:6px 0 0">Ge koden eller länken till den som ska gå med. De skapar sin egen inloggning under <b>Gå med</b>.</p></div>
+        <div class="row"><button class="btn ghost small" id="copy-code">Kopiera kod</button><button class="btn ghost small" id="copy-link">Kopiera länk</button>
+          ${admin ? '<button class="btn danger small" id="renew">Ny kod</button>' : ''}</div>
+      </div>
+      <h3 style="margin:24px 0 6px">Medlemmar</h3>
+      <ul class="list">${h.members.map((u) => `<li><span class="avatar" style="background:${esc(u.color)}">${esc(initials(u.name))}</span>
+        <span class="grow"><b>${esc(u.name)}</b>${u.id === state.me.id ? ' <span class="dim">(du)</span>' : ''}<br><span class="src">${esc(u.email)}</span></span>
+        <span class="tag ${u.role === 'admin' ? 'shared' : ''}">${u.role === 'admin' ? 'Administratör' : 'Medlem'}</span>
+        ${admin && u.id !== state.me.id ? `<button class="btn ghost small" data-role="${u.id}" data-to="${u.role === 'admin' ? 'member' : 'admin'}">${u.role === 'admin' ? 'Gör till medlem' : 'Gör till admin'}</button>
+          <button class="btn ghost icon" data-remove="${u.id}" aria-label="Ta bort ${esc(u.name)}">✕</button>` : ''}</li>`).join('')}</ul>
+      ${admin ? `<h3 style="margin:24px 0 10px">Lägg till en medlem direkt</h3>
       <form id="member-form">
         <div class="row"><label class="field grow">Namn<input class="input" name="name" required></label>
           <label class="field grow">E-post<input class="input" name="email" type="email" required></label>
           <label class="field grow">Lösenord<input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></label></div>
         <button class="btn">Lägg till</button>
-      </form></section>`;
+      </form>` : ''}</section>`;
+    const copy = async (text, msg) => { try { await navigator.clipboard.writeText(text); toast(msg); } catch (_) { toast(text); } };
+    view.querySelector('#copy-code').addEventListener('click', () => copy(h.invite_code, 'Koden kopierad'));
+    view.querySelector('#copy-link').addEventListener('click', () => copy(link, 'Länken kopierad'));
+    if (!admin) return;
+    view.querySelector('#rename').addEventListener('click', () => openDialog(`<h2>Byt namn på hushållet</h2><form>
+      <label class="field">Namn<input class="input" name="name" required value="${esc(h.name)}"></label>
+      <div class="row"><span class="grow"></span><button type="button" class="btn ghost" data-close>Avbryt</button><button class="btn">Spara</button></div></form>`,
+      async (fd) => { await api('/api/household', { method: 'PATCH', body: { name: fd.get('name') } }); }));
+    view.querySelector('#renew').addEventListener('click', async () => {
+      if (!confirm('Skapa en ny kod? Den gamla koden och länken slutar fungera.')) return;
+      await api('/api/household/invite-code', { method: 'POST' }); toast('Ny kod skapad'); render();
+    });
+    view.querySelectorAll('[data-role]').forEach((b) => b.addEventListener('click', async () => {
+      await api(`/api/household/members/${b.dataset.role}`, { method: 'PATCH', body: { role: b.dataset.to } }); render();
+    }));
+    view.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', async () => {
+      const m = h.members.find((x) => String(x.id) === b.dataset.remove);
+      if (!confirm(`Ta bort ${m.name} ur hushållet? Inloggningen slutar fungera. Det ${m.name} skrivit finns kvar.`)) return;
+      await api(`/api/household/members/${m.id}`, { method: 'DELETE' }); toast(`${m.name} borttagen`); render();
+    }));
     view.querySelector('#member-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = e.target;
@@ -551,6 +586,7 @@
     anteckningar: ['notes', () => notesView('note', 'Anteckningar', '📝', 'Skriv en anteckning…')],
     ideer: ['ideas', () => notesView('idea', 'Projekt & idéer', '💡', 'Hylla i garaget, måla staketet…')],
     meddelanden: ['messages', () => notesView('message', 'Meddelanden', '🔔', 'Kolla däcken…')],
+    hushall: ['users', users],
     anvandare: ['users', users],
   };
 
@@ -566,7 +602,7 @@
     state.me = user;
     state.members = (await api('/api/users')).users;
     document.getElementById('me-name').textContent = user.name;
-    document.getElementById('me-email').textContent = user.email;
+    document.getElementById('me-household').textContent = user.household_name;
     document.getElementById('me-avatar').textContent = initials(user.name);
     document.getElementById('logout').addEventListener('click', async () => {
       await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login';

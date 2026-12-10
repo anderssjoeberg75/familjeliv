@@ -104,6 +104,18 @@ MIGRATIONS = [
     ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member';
     UPDATE users SET role = 'admin' WHERE id IN (SELECT MIN(id) FROM users GROUP BY household_id);
     """,
+    """
+    ALTER TABLE households ADD COLUMN invite_id TEXT;
+    ALTER TABLE households ADD COLUMN invite_salt BLOB;
+    ALTER TABLE households ADD COLUMN invite_wrapped_key BLOB;
+    ALTER TABLE households ADD COLUMN invite_code_enc TEXT;
+    CREATE UNIQUE INDEX households_invite_id ON households (invite_id);
+    UPDATE households SET invite_code = NULL;
+    ALTER TABLE users ADD COLUMN key_salt BLOB;
+    ALTER TABLE users ADD COLUMN wrapped_key BLOB;
+    ALTER TABLE sessions ADD COLUMN wrapped_key BLOB;
+    ALTER TABLE recipes ADD COLUMN author_name TEXT;
+    """,
 ]
 
 
@@ -149,7 +161,6 @@ def connect(path: str) -> Database:
     conn.execute("PRAGMA journal_mode = WAL")
     migrate(conn)
     seed_recipe_bank(conn)
-    give_households_invite_codes(conn)
     return Database(conn)
 
 
@@ -177,17 +188,3 @@ def seed_recipe_bank(conn: sqlite3.Connection) -> None:
              r["instructions"], json.dumps(r["tags"], ensure_ascii=False)))
     conn.execute("COMMIT")
 
-
-# No 0/O, 1/I/L, so a code read aloud or copied by hand is not misread.
-INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-
-
-def new_invite_code() -> str:
-    import secrets
-    return "".join(secrets.choice(INVITE_ALPHABET) for _ in range(8))
-
-
-def give_households_invite_codes(conn: sqlite3.Connection) -> None:
-    """Households created before invite codes existed get one."""
-    for (hid,) in conn.execute("SELECT id FROM households WHERE system = 0 AND invite_code IS NULL").fetchall():
-        conn.execute("UPDATE households SET invite_code = ? WHERE id = ?", (new_invite_code(), hid))

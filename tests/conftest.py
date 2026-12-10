@@ -1,7 +1,11 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app import crypto
 from app.main import create_app
+
+# Cheaper Argon2id key derivation in tests only; production keeps the strong defaults.
+crypto.KDF_PARAMS = {"time_cost": 1, "memory_cost": 8 * 1024, "parallelism": 1}
 
 
 @pytest.fixture
