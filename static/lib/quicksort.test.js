@@ -82,3 +82,35 @@ test('resolveDate returns null when there is no date', () => {
 test('a decimal comma does not split an entry (bug #7)', () => {
   assert.deepEqual(sort('1,5 dl grädde, mjölk').map((s) => s.text), ['1,5 dl grädde', 'mjölk']);
 });
+
+// Bug #11: new Date() rolled impossible dates over (31/2 became 3 March).
+const NOV10 = new Date(2026, 10, 10, 12);
+const sortNov = (t) => sortText(t, NOV10, MEMBERS);
+
+test('an impossible numeric date is not turned into another date (bug #11)', () => {
+  assert.ok(!sortNov('31/2 tandläkare').some((s) => s.type === 'event'));
+  assert.ok(!sortNov('45/13 möte').some((s) => s.type === 'event'));
+});
+
+test('29/2 means the next leap day (bug #11)', () => {
+  assert.equal(sortNov('29/2 skottdag')[0].date, '2028-02-29');
+});
+
+test('an impossible date with an explicit year is ignored (bug #11)', () => {
+  assert.ok(!sortNov('30/2/2027 möte').some((s) => s.type === 'event'));
+});
+
+test('"fredag den 31" in November is the next 31st, not 1 December (bug #11)', () => {
+  const [s] = sortNov('fredag den 31 fest');
+  assert.equal(s.type, 'event');
+  assert.equal(s.date, '2026-12-31');
+  assert.equal(s.title, 'fest');
+});
+
+test('"fredag den 13" in the current month stays (bug #11)', () => {
+  assert.equal(sortNov('fredag den 13 fest')[0].date, '2026-11-13');
+});
+
+test('"fredag den 40" falls back to the weekday (bug #11)', () => {
+  assert.equal(sortNov('fredag den 40 fest')[0].date, '2026-11-13');
+});
