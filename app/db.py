@@ -1,4 +1,5 @@
 """SQLite connection and schema. Each entry in MIGRATIONS runs once, in order."""
+import contextlib
 import sqlite3
 import threading
 
@@ -142,11 +143,25 @@ class Result:
 
 class Database:
     """One SQLite connection shared by FastAPI's worker threads. sqlite3 objects are not safe to use
-    from several threads at once, so every statement runs under a lock and is read to the end."""
+    from several threads at once, so every statement runs under a lock and is read to the end.
+
+    Steps that belong together ("check, then write") run in transaction(): the lock is held until
+    COMMIT, so no other thread runs a statement in between. Do slow work (Argon2) before it."""
 
     def __init__(self, conn: sqlite3.Connection):
         self._conn = conn
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+
+    @contextlib.contextmanager
+    def transaction(self):
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield self
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
 
     def execute(self, sql: str, params=()) -> Result:
         with self._lock:

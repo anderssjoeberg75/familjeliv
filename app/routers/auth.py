@@ -47,16 +47,23 @@ def _start_session(request: Request, response: Response, user_id: int, dek: byte
                         max_age=auth.SESSION_DAYS * 86400)
 
 
-def _insert_user(db, household_id: int, data, dek: bytes, role: str = "member") -> int:
-    """A new login linked to the household. The household key is locked with the member's password."""
-    count = db.execute("SELECT COUNT(*) FROM users WHERE household_id = ?", (household_id,)).fetchone()[0]
+def _prepare_user(data, dek: bytes) -> dict:
+    """The slow part of a new login (Argon2id), done before any transaction."""
     salt, wrapped = keys.lock_for_password(dek, data.password)
+    return {"name": crypto.enc(dek, data.name), "email": data.email.strip(),
+            "password_hash": auth.hash_password(data.password), "key_salt": salt, "wrapped_key": wrapped}
+
+
+def _insert_user(db, household_id: int, prepared: dict, role: str = "member") -> int:
+    """A new login linked to the household; the household key is locked with the member's password.
+    Call inside a transaction."""
+    count = db.execute("SELECT COUNT(*) FROM users WHERE household_id = ?", (household_id,)).fetchone()[0]
     try:
         return db.execute(
             "INSERT INTO users (household_id, name, email, password_hash, color, role, key_salt, wrapped_key) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (household_id, crypto.enc(dek, data.name.strip()), data.email.strip(),
-             auth.hash_password(data.password), PALETTE[count % len(PALETTE)], role, salt, wrapped),
+            (household_id, prepared["name"], prepared["email"], prepared["password_hash"],
+             PALETTE[count % len(PALETTE)], role, prepared["key_salt"], prepared["wrapped_key"]),
         ).lastrowid
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="E-postadressen används redan")
@@ -77,14 +84,20 @@ def register(data: Register, request: Request, response: Response):
         if found is None:
             raise HTTPException(status_code=422, detail="Ogiltig inbjudningskod")
         household_id, dek = found
-        user_id = _insert_user(db, household_id, data, dek, role="member")
+        prepared = _prepare_user(data, dek)
+        with db.transaction():
+            user_id = _insert_user(db, household_id, prepared, role="member")
     else:
-        # Create a new household with its own key; whoever creates it is its first admin.
+        # Create a new household with its own key; whoever creates it is its first admin. All of it
+        # or nothing, so a failed step leaves no household without members.
         dek = crypto.new_key()
-        household_id = db.execute("INSERT INTO households (name) VALUES (?)",
-                                  (crypto.enc(dek, data.household.strip()),)).lastrowid
-        keys.save_invite(db, household_id, keys.new_invite(db, dek))
-        user_id = _insert_user(db, household_id, data, dek, role="admin")
+        prepared = _prepare_user(data, dek)
+        invite = keys.new_invite(db, dek)
+        with db.transaction():
+            household_id = db.execute("INSERT INTO households (name) VALUES (?)",
+                                      (crypto.enc(dek, data.household),)).lastrowid
+            keys.save_invite(db, household_id, invite)
+            user_id = _insert_user(db, household_id, prepared, role="admin")
     _start_session(request, response, user_id, dek)
     return {"user": auth.public_user(_user_row(db, user_id), dek)}
 
@@ -122,7 +135,9 @@ def list_users(request: Request, user=Depends(auth.current_user)):
 @router.post("/users", status_code=201)
 def add_member(data: NewMember, request: Request, user=Depends(auth.require_admin)):
     db = request.app.state.db
-    user_id = _insert_user(db, user["household_id"], data, user["dek"])
+    prepared = _prepare_user(data, user["dek"])
+    with db.transaction():
+        user_id = _insert_user(db, user["household_id"], prepared)
     return {"user": auth.public_user(_user_row(db, user_id), user["dek"])}
 
 

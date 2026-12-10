@@ -93,16 +93,23 @@ def renew_invite_code(request: Request, user=Depends(require_admin)):
     return {"invite_code": invite["code"]}
 
 
+def _other_admins(db, household_id: int, member_id: int) -> int:
+    return db.execute("SELECT COUNT(*) FROM users WHERE household_id = ? AND role = 'admin' AND id != ?",
+                      (household_id, member_id)).fetchone()[0]
+
+
+LAST_ADMIN = "Hushållet måste ha minst en administratör"
+
+
 @router.patch("/members/{member_id}")
 def change_role(member_id: int, data: MemberPatch, request: Request, user=Depends(require_admin)):
     db = request.app.state.db
-    _member(db, member_id, user["household_id"])
-    if data.role == "member":
-        admins = db.execute("SELECT COUNT(*) FROM users WHERE household_id = ? AND role = 'admin' AND id != ?",
-                            (user["household_id"], member_id)).fetchone()[0]
-        if admins == 0:
-            raise HTTPException(status_code=422, detail="Hushållet måste ha minst en administratör")
-    db.execute("UPDATE users SET role = ? WHERE id = ?", (data.role, member_id))
+    # Count and write in one transaction, so two admins cannot demote each other at the same time.
+    with db.transaction():
+        _member(db, member_id, user["household_id"])
+        if data.role == "member" and _other_admins(db, user["household_id"], member_id) == 0:
+            raise HTTPException(status_code=422, detail=LAST_ADMIN)
+        db.execute("UPDATE users SET role = ? WHERE id = ?", (data.role, member_id))
     return public_user(_member(db, member_id, user["household_id"]), user["dek"])
 
 
@@ -112,6 +119,9 @@ def remove_member(member_id: int, request: Request, user=Depends(require_admin))
     db = request.app.state.db
     if member_id == user["id"]:
         raise HTTPException(status_code=422, detail="Du kan inte ta bort dig själv")
-    _member(db, member_id, user["household_id"])
-    db.execute("DELETE FROM users WHERE id = ?", (member_id,))
+    with db.transaction():
+        _member(db, member_id, user["household_id"])
+        if _other_admins(db, user["household_id"], member_id) == 0:
+            raise HTTPException(status_code=422, detail=LAST_ADMIN)
+        db.execute("DELETE FROM users WHERE id = ?", (member_id,))
     return Response(status_code=204)
