@@ -42,10 +42,10 @@ def _client_ip(request: Request) -> str:
 
 
 def _limit(*checks: tuple[str, tuple[int, int]]) -> None:
-    """429 if any (key, (attempts, seconds)) is used up; every check is counted."""
-    allowed = [ratelimit.allow(key, *rule) for key, rule in checks]
-    if not all(allowed):
-        raise HTTPException(status_code=429, detail=ratelimit.TOO_MANY)
+    """429 at the first (key, (attempts, seconds)) that is used up; later checks are then not counted."""
+    for key, rule in checks:
+        if not ratelimit.allow(key, *rule):
+            raise HTTPException(status_code=429, detail=ratelimit.TOO_MANY)
 
 
 # The same answer whatever the reason, so registering does not tell which addresses have an account.
@@ -124,10 +124,19 @@ def register(data: Register, request: Request, response: Response):
 
 @router.post("/auth/login")
 def login(data: Login, request: Request, response: Response):
-    _limit((f"login-ip:{_client_ip(request)}", ratelimit.LOGIN_PER_IP),
-           (f"login-email:{data.email.strip().lower()}", ratelimit.LOGIN_PER_EMAIL))
+    ip = _client_ip(request)
+    _limit((f"login-ip:{ip}", ratelimit.LOGIN_PER_IP))
+    email = data.email.strip().lower()
+    # Only failed attempts count per email: per (email, IP), so a stranger elsewhere cannot lock a
+    # member out, and per email from anywhere, so guessing from many addresses is stopped too.
+    fails = ((f"login-fail:{email}|{ip}", ratelimit.LOGIN_PER_EMAIL),
+             (f"login-fail:{email}", ratelimit.LOGIN_FAILS_PER_EMAIL))
+    if any(ratelimit.is_blocked(key, *rule) for key, rule in fails):
+        raise HTTPException(status_code=429, detail=ratelimit.TOO_MANY)
     row = auth.authenticate(request.app.state.db, data.email, data.password)
     if row is None:
+        for key, (_, window) in fails:
+            ratelimit.hit(key, window)
         raise HTTPException(status_code=401, detail="Fel e-post eller lösenord")
     dek = keys.unlock_with_password(row, data.password)
     _start_session(request, response, row["id"], dek)
