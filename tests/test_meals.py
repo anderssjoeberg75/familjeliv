@@ -61,3 +61,38 @@ def test_meal_date_outside_allowed_years_is_rejected(client, user):
     """Bugg #8: datum nära år 1 och 9999 ska avvisas i stället för att kunna ge 500."""
     assert client.put("/api/meals/0001-01-01", json={"title": "x"}).status_code == 422
     assert client.get("/api/meals?week=9999-W52").status_code == 422
+
+
+def test_deleting_planned_recipe_keeps_meal_title(app, client, user):
+    """Bugg #10: när ett planerat recept togs bort försvann middagen tyst och en rad med både
+    title och recipe_id NULL blev kvar. Nu står middagen kvar som fritext med receptets namn."""
+    rid = client.post("/api/recipes", json={"name": "Tacos", "emoji": "🌮"}).json()["id"]
+    client.put("/api/meals/2026-12-11", json={"recipe_id": rid})
+    assert client.delete(f"/api/recipes/{rid}").status_code == 204
+    day = [d for d in client.get("/api/meals?week=2026-W50").json()["days"] if d["date"] == "2026-12-11"][0]
+    assert day["title"] == "Tacos" and day["recipe_id"] is None
+    raw = app.state.db.execute("SELECT title FROM meals").fetchone()["title"]
+    assert "Tacos" not in raw   # still encrypted
+
+
+def test_deleting_recipe_keeps_meal_with_own_title(client, user):
+    rid = client.post("/api/recipes", json={"name": "Tacos"}).json()["id"]
+    client.put("/api/meals/2026-12-11", json={"title": "Fredagstacos", "recipe_id": rid})
+    client.delete(f"/api/recipes/{rid}")
+    day = [d for d in client.get("/api/meals?week=2026-W50").json()["days"] if d["date"] == "2026-12-11"][0]
+    assert day["title"] == "Fredagstacos"
+
+
+def test_migration_removes_empty_meal_rows(tmp_path):
+    """Bugg #10: rader som redan blivit tomma städas bort av en migrering."""
+    import sqlite3
+    from app import db as database
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    database.migrate(conn, upto=len(database.MIGRATIONS) - 1)
+    conn.execute("INSERT INTO households (id, name) VALUES (1, 'x')")
+    conn.execute("INSERT INTO meals (household_id, date, title, recipe_id) VALUES (1, '2026-12-11', NULL, NULL)")
+    conn.execute("INSERT INTO meals (household_id, date, title, recipe_id) VALUES (1, '2026-12-12', 'v1:x', NULL)")
+    database.migrate(conn)
+    assert [r["date"] for r in conn.execute("SELECT date FROM meals")] == ["2026-12-12"]

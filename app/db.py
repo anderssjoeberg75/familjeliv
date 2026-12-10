@@ -120,6 +120,9 @@ MIGRATIONS = [
     """
     ALTER TABLE households ADD COLUMN settings_enc TEXT;
     """,
+    """
+    DELETE FROM meals WHERE title IS NULL AND recipe_id IS NULL;
+    """,
 ]
 
 
@@ -182,9 +185,10 @@ def connect(path: str) -> Database:
     return Database(conn)
 
 
-def migrate(conn: sqlite3.Connection) -> None:
+def migrate(conn: sqlite3.Connection, upto: int | None = None) -> None:
+    """Runs the migrations not yet run (only the first `upto`, for tests of a migration)."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
+    for i, sql in enumerate(MIGRATIONS[version:upto], start=version + 1):
         conn.executescript("BEGIN;" + sql + f"PRAGMA user_version = {i}; COMMIT;")
 
 
