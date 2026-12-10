@@ -1,5 +1,6 @@
 """SQLite connection and schema. Each entry in MIGRATIONS runs once, in order."""
 import sqlite3
+import threading
 
 MIGRATIONS = [
     """
@@ -79,13 +80,48 @@ MIGRATIONS = [
 ]
 
 
-def connect(path: str) -> sqlite3.Connection:
+class Result:
+    """A fully read query result, so no cursor is used outside the lock."""
+
+    def __init__(self, cursor: sqlite3.Cursor):
+        self.rows = cursor.fetchall()
+        self.lastrowid = cursor.lastrowid
+        self.rowcount = cursor.rowcount
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
+
+    def __iter__(self):
+        return iter(self.rows)
+
+
+class Database:
+    """One SQLite connection shared by FastAPI's worker threads. sqlite3 objects are not safe to use
+    from several threads at once, so every statement runs under a lock and is read to the end."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+        self._lock = threading.Lock()
+
+    def execute(self, sql: str, params=()) -> Result:
+        with self._lock:
+            return Result(self._conn.execute(sql, params))
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+
+def connect(path: str) -> Database:
     conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     migrate(conn)
-    return conn
+    return Database(conn)
 
 
 def migrate(conn: sqlite3.Connection) -> None:

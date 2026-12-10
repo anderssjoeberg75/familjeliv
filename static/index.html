@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Familjeliv</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@500&display=swap">
+  <link rel="stylesheet" href="/static/css/theme.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar glass">
+      <div class="brand"><span class="brand-mark">🏡</span> Familjeliv</div>
+      <nav class="nav" id="nav">
+        <a href="#/" data-view="overview"><span class="ico">🏠</span> Översikt</a>
+        <a href="#/kalender" data-view="calendar"><span class="ico">📅</span> Kalender</a>
+        <a href="#/middagar" data-view="meals"><span class="ico">🍽️</span> Middagar &amp; recept</a>
+        <a href="#/handla" data-view="shopping"><span class="ico">🛒</span> Handla <span class="count hidden" id="shop-count"></span></a>
+        <a href="#/anteckningar" data-view="notes"><span class="ico">📝</span> Anteckningar</a>
+        <a href="#/ideer" data-view="ideas"><span class="ico">💡</span> Projekt &amp; idéer</a>
+        <a href="#/meddelanden" data-view="messages"><span class="ico">🔔</span> Meddelanden <span class="count hidden" id="msg-count"></span></a>
+        <a href="#/anvandare" data-view="users"><span class="ico">👤</span> Användare</a>
+      </nav>
+      <div class="me">
+        <span class="avatar" id="me-avatar"></span>
+        <div style="flex:1;min-width:0"><div id="me-name" style="font-weight:600"></div><div class="dim" style="font-size:12px" id="me-email"></div></div>
+        <button class="btn ghost icon" id="logout" title="Logga ut" aria-label="Logga ut">⎋</button>
+      </div>
+    </aside>
+    <main id="view" aria-live="polite"></main>
+  </div>
+  <dialog id="dialog"></dialog>
+  <script src="/static/lib/dates.js"></script>
+  <script src="/static/lib/quicksort.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

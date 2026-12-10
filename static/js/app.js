@@ -1,0 +1,467 @@
+/* Familjeliv – single page app. All user text goes through esc() before it reaches innerHTML. */
+(function () {
+  const D = window.FLDates;
+  const QS = window.FLQuickSort;
+  const view = document.getElementById('view');
+  const dialog = document.getElementById('dialog');
+  const state = { me: null, members: [], week: D.isoWeekString(new Date()), noteTab: 'note' };
+
+  // ---- helpers --------------------------------------------------------------
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const today = () => new Date();
+  const initials = (name) => name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      method: opts.method || 'GET',
+      headers: opts.body ? { 'Content-Type': 'application/json' } : {},
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    if (res.status === 401) { location.href = '/login'; throw new Error('401'); }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const msg = typeof data.detail === 'string' ? data.detail : 'Något gick fel';
+      toast(msg); throw new Error(msg);
+    }
+    return res.status === 204 ? null : res.json();
+  }
+
+  function toast(text) {
+    const t = document.createElement('div');
+    t.className = 'toast'; t.textContent = text;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 2600);
+  }
+
+  function openDialog(html, onSubmit) {
+    dialog.innerHTML = html;
+    dialog.showModal();
+    dialog.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
+    const form = dialog.querySelector('form');
+    if (form && onSubmit) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await onSubmit(new FormData(form), e.submitter); dialog.close(); render(); } catch (_) { /* toast shown */ }
+      });
+    }
+  }
+
+  const lines = (s) => s.split('\n').map((x) => x.trim()).filter(Boolean);
+
+  // ---- data -------------------------------------------------------------------
+  async function refreshCounts() {
+    const [shop, msgs] = await Promise.all([api('/api/shopping'), api('/api/notes?kind=message')]);
+    const open = shop.items.filter((i) => !i.checked).length;
+    const unread = msgs.notes.filter((n) => !n.done && (!n.to || n.to === state.me.name)).length;
+    for (const [id, n] of [['shop-count', open], ['msg-count', unread]]) {
+      const el = document.getElementById(id);
+      el.textContent = n; el.classList.toggle('hidden', n === 0);
+    }
+  }
+
+  // ---- shared week widgets ---------------------------------------------------------
+  function mealWeekHTML(days) {
+    const t = D.toISO(today());
+    return `<div class="week">${days.map((d) => {
+      const date = D.parseISO(d.date);
+      const isToday = d.date === t;
+      const weekend = [0, 6].includes(date.getDay());
+      return `<button class="day meal-day glass-free ${isToday ? 'today-col' : ''} ${weekend ? 'weekend' : ''}" data-meal="${d.date}">
+        <span class="dname">${isToday ? 'Ikväll' : esc(D.WEEKDAYS[date.getDay()])}</span>
+        <span class="ddate">${date.getDate()}/${date.getMonth() + 1}</span>
+        ${d.title ? `<span class="emoji">${esc(d.emoji || '🍽️')}</span><span class="dish">${esc(d.title)}</span>`
+                  : '<span class="empty">＋ Vad blir det?</span>'}
+      </button>`;
+    }).join('')}</div>`;
+  }
+
+  function bindMealDays(root, days) {
+    root.querySelectorAll('[data-meal]').forEach((el) => el.addEventListener('click', () => {
+      const day = days.find((d) => d.date === el.dataset.meal);
+      mealDialog(day);
+    }));
+  }
+
+  async function mealDialog(day) {
+    const [{ recipes }, { suggestions }] = await Promise.all([
+      api('/api/recipes'), api('/api/recipes/suggestions?count=6'),
+    ]);
+    const date = D.parseISO(day.date);
+    openDialog(`
+      <h2>${esc(D.swedishLongDate(date))}</h2>
+      <form>
+        <label class="field">Skriv en rätt
+          <input class="input" name="title" value="${day.recipe_id ? '' : esc(day.title || '')}" placeholder="t.ex. Pyttipanna"></label>
+        <label class="field">…eller välj ett recept
+          <select class="input" name="recipe_id"><option value="">—</option>
+          ${recipes.map((r) => `<option value="${r.id}" ${r.id === day.recipe_id ? 'selected' : ''}>${esc(r.emoji)} ${esc(r.name)}</option>`).join('')}
+          </select></label>
+        <p class="dim" style="font-size:13px;margin:6px 0">Tips som ni inte ätit på ett tag:</p>
+        <div class="tags" style="margin-bottom:16px">${suggestions.map((s, i) =>
+          `<button type="button" class="btn ghost small" data-tip="${i}">${esc(s.emoji)} ${esc(s.name)}</button>`).join('')}</div>
+        <div class="row">
+          ${day.title ? '<button type="button" class="btn danger" id="clear-meal">Rensa dagen</button>' : ''}
+          <span class="grow"></span>
+          <button type="button" class="btn ghost" data-close>Avbryt</button>
+          <button class="btn">Spara</button>
+        </div>
+      </form>`, async (fd) => {
+      const recipe_id = fd.get('recipe_id') ? Number(fd.get('recipe_id')) : null;
+      await api(`/api/meals/${day.date}`, { method: 'PUT', body: { title: fd.get('title'), recipe_id } });
+    });
+    dialog.querySelectorAll('[data-tip]').forEach((b) => b.addEventListener('click', async () => {
+      const s = suggestions[Number(b.dataset.tip)];
+      let id = s.id;
+      if (!id) {
+        const { name, emoji, ingredients, instructions, tags } = s;
+        id = (await api('/api/recipes', { method: 'POST', body: { name, emoji, ingredients, instructions, tags } })).id;
+      }
+      await api(`/api/meals/${day.date}`, { method: 'PUT', body: { recipe_id: id } });
+      dialog.close(); toast(`${s.name} planerad`); render();
+    }));
+    const clear = dialog.querySelector('#clear-meal');
+    if (clear) clear.addEventListener('click', async () => { await api(`/api/meals/${day.date}`, { method: 'DELETE' }); dialog.close(); render(); });
+  }
+
+  function eventsWeekHTML(dates, events, opts = {}) {
+    const t = D.toISO(today());
+    return `<div class="week">${dates.map((date) => {
+      const iso = D.toISO(date);
+      const evs = events.filter((e) => e.date === iso);
+      const label = opts.relative ? D.dayLabel(date, today()) : D.WEEKDAYS[date.getDay()];
+      return `<div class="day ${iso === t ? 'today-col' : ''} ${[0, 6].includes(date.getDay()) ? 'weekend' : ''}">
+        <div class="row" style="justify-content:space-between"><span class="dname">${esc(label)}</span><span class="ddate">${date.getDate()}/${date.getMonth() + 1}</span></div>
+        ${evs.map((e) => `<div class="ev" data-ev="${e.id}">${e.time ? `<span class="t">${esc(e.time)}</span>` : ''}${esc(e.title)}${e.who ? ` <span class="who">· ${esc(e.who)}</span>` : ''}</div>`).join('')}
+      </div>`;
+    }).join('')}</div>`;
+  }
+
+  function eventDialog(ev = {}) {
+    openDialog(`
+      <h2>${ev.id ? 'Ändra händelse' : 'Ny händelse'}</h2>
+      <form>
+        <label class="field">Vad<input class="input" name="title" required value="${esc(ev.title || '')}"></label>
+        <div class="row">
+          <label class="field grow">Datum<input class="input" type="date" name="date" required value="${esc(ev.date || D.toISO(today()))}"></label>
+          <label class="field grow">Tid (valfri)<input class="input" type="time" name="time" value="${esc(ev.time || '')}"></label>
+        </div>
+        <label class="field">Vem<select class="input" name="who"><option value="">Hela familjen</option>
+          ${state.members.map((m) => `<option ${m.name === ev.who ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
+        <div class="row">
+          ${ev.id ? '<button type="button" class="btn danger" id="del-ev">Ta bort</button>' : ''}
+          <span class="grow"></span>
+          <button type="button" class="btn ghost" data-close>Avbryt</button><button class="btn">Spara</button>
+        </div>
+      </form>`, async (fd) => {
+      const body = { title: fd.get('title'), date: fd.get('date'), time: fd.get('time') || null, who: fd.get('who') };
+      await api(ev.id ? `/api/events/${ev.id}` : '/api/events', { method: ev.id ? 'PUT' : 'POST', body });
+    });
+    const del = dialog.querySelector('#del-ev');
+    if (del) del.addEventListener('click', async () => { await api(`/api/events/${ev.id}`, { method: 'DELETE' }); dialog.close(); render(); });
+  }
+
+  function bindEvents(root, events) {
+    root.querySelectorAll('[data-ev]').forEach((el) => el.addEventListener('click', () =>
+      eventDialog(events.find((e) => String(e.id) === el.dataset.ev))));
+  }
+
+  // ---- views ---------------------------------------------------------------------------
+  const KIND_LABEL = { shopping: '🛒 Handla', event: '📅 Händelse', meal: '🍽️ Middag', message: '💬 Meddelande', idea: '💡 Idé', note: '📝 Anteckning' };
+
+  function describe(s) {
+    if (s.type === 'event') return `${s.title} – ${D.swedishLongDate(D.parseISO(s.date))}${s.time ? ' kl ' + s.time : ''}${s.who ? ' (' + s.who + ')' : ''}`;
+    if (s.type === 'meal') return `${s.title} – ${D.swedishLongDate(D.parseISO(s.date))}`;
+    if (s.type === 'message') return `till ${s.to}: ${s.text}`;
+    return s.text;
+  }
+
+  async function saveSuggestion(s) {
+    if (s.type === 'shopping') return api('/api/shopping', { method: 'POST', body: { name: s.text } });
+    if (s.type === 'event') return api('/api/events', { method: 'POST', body: { title: s.title || 'Händelse', date: s.date, time: s.time, who: s.who } });
+    if (s.type === 'meal') return api(`/api/meals/${s.date}`, { method: 'PUT', body: { title: s.title } });
+    if (s.type === 'message') return api('/api/notes', { method: 'POST', body: { kind: 'message', text: s.text, to: s.to } });
+    return api('/api/notes', { method: 'POST', body: { kind: s.type, text: s.text } });
+  }
+
+  async function overview() {
+    const now = today();
+    const dates7 = Array.from({ length: 7 }, (_, i) => D.addDays(now, i + 1));
+    const [{ days }, todayEv, weekEv, shop] = await Promise.all([
+      api(`/api/meals?week=${D.isoWeekString(now)}`),
+      api(`/api/events?start=${D.toISO(now)}&end=${D.toISO(now)}`),
+      api(`/api/events?start=${D.toISO(dates7[0])}&end=${D.toISO(dates7[6])}`),
+      api('/api/shopping'),
+    ]);
+    const cel = D.nextCelebration(now);
+    const open = shop.items.filter((i) => !i.checked).length;
+    const tonight = days.find((d) => d.date === D.toISO(now));
+    view.innerHTML = `
+      <section class="hero glass card">
+        <div>
+          <div class="hello">${esc(D.greeting(now.getHours()))}, ${esc(state.me.name)}</div>
+          <h1>${esc(D.swedishLongDate(now))}</h1>
+          <div class="row">
+            <span class="pill week">Vecka ${D.isoWeek(now).week}</span>
+            <span class="pill count">🎉 ${esc(cel.name)} ${cel.days === 0 ? 'idag!' : `om ${cel.days} ${cel.days === 1 ? 'dag' : 'dagar'}`}</span>
+          </div>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="label">Ikväll</div><div class="value" style="font-size:17px">${tonight && tonight.title ? `${esc(tonight.emoji || '🍽️')} ${esc(tonight.title)}` : '<span class="dim">Inget planerat</span>'}</div></div>
+          <div class="stat"><div class="label">Inköpslistan</div><div class="value">${open} <small>varor kvar</small></div></div>
+        </div>
+      </section>
+
+      <section class="glass card quick">
+        <div class="card-head"><span>✨</span><h2>Skriv vad som helst – jag sorterar det åt dig</h2></div>
+        <textarea class="input" id="quick" placeholder="Glögg och pepparkakor till jul, middag fredag: tacos, Sickan dyk tisdag 18, @Tobbe kolla däcken, idé: hylla i garaget…"></textarea>
+        <div class="foot"><p>Varor, middagar, händelser, anteckningar och meddelanden. Du får se förslagen innan något sparas. Ctrl+Enter sorterar.</p>
+          <button class="btn" id="sort-btn">✨ Sortera</button></div>
+        <div class="suggestions" id="suggestions"></div>
+      </section>
+
+      <div class="today"><b>🕒 Idag</b>${todayEv.events.length
+        ? todayEv.events.map((e) => `<span class="chip">${e.time ? `<b>${esc(e.time)}</b>` : ''}${esc(e.title)}</span>`).join('')
+        : '<span class="chip">Inget inbokat – njut!</span>'}</div>
+
+      <section class="glass card">
+        <div class="card-head"><span>🍽️</span><h2>Veckans middagar</h2><span class="badge">v. ${D.isoWeek(now).week}</span><span class="spacer"></span>
+          <a class="btn ghost small" href="#/middagar">Planera →</a></div>
+        <div id="meal-week">${mealWeekHTML(days)}</div>
+      </section>
+
+      <section class="glass card">
+        <div class="card-head"><span>🗓️</span><h2>Kommande veckan</h2><span class="spacer"></span>
+          <button class="btn ghost small" id="add-ev">＋ Händelse</button><a class="btn ghost small" href="#/kalender">Kalendern →</a></div>
+        <div id="ev-week">${eventsWeekHTML(dates7, weekEv.events, { relative: true })}</div>
+      </section>`;
+
+    bindMealDays(view, days);
+    bindEvents(view, weekEv.events);
+    view.querySelector('#add-ev').addEventListener('click', () => eventDialog());
+
+    const quick = view.querySelector('#quick');
+    const box = view.querySelector('#suggestions');
+    const doSort = () => {
+      const list = QS.sortText(quick.value, today(), state.members.map((m) => m.name));
+      if (!list.length) { box.innerHTML = ''; return; }
+      box.innerHTML = list.map((s, i) => `<label class="sugg"><input type="checkbox" checked data-i="${i}">
+        <span class="kind ${s.type}">${KIND_LABEL[s.type]}</span><span>${esc(describe(s))}</span></label>`).join('')
+        + `<div class="row"><span class="grow"></span><button class="btn ghost" id="sugg-cancel">Avbryt</button><button class="btn" id="sugg-save">Spara ${list.length} st</button></div>`;
+      box.querySelector('#sugg-cancel').addEventListener('click', () => { box.innerHTML = ''; });
+      box.querySelector('#sugg-save').addEventListener('click', async () => {
+        const chosen = [...box.querySelectorAll('input[data-i]:checked')].map((c) => list[Number(c.dataset.i)]);
+        for (const s of chosen) await saveSuggestion(s);
+        toast(`Sparade ${chosen.length} st`); quick.value = ''; render();
+      });
+    };
+    view.querySelector('#sort-btn').addEventListener('click', doSort);
+    quick.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) doSort(); });
+  }
+
+  async function calendar() {
+    const dates = D.weekDates(state.week);
+    const { events } = await api(`/api/events?start=${D.toISO(dates[0])}&end=${D.toISO(dates[6])}`);
+    view.innerHTML = `<section class="glass card">
+      <div class="card-head"><span>📅</span><h2>Kalender</h2><span class="badge">v. ${state.week.split('-W')[1]}</span><span class="spacer"></span>
+        <button class="btn ghost icon" id="prev" aria-label="Föregående vecka">‹</button>
+        <button class="btn ghost small" id="this">Idag</button>
+        <button class="btn ghost icon" id="next" aria-label="Nästa vecka">›</button>
+        <button class="btn small" id="add-ev">＋ Händelse</button></div>
+      ${eventsWeekHTML(dates, events)}</section>`;
+    bindWeekNav(); bindEvents(view, events);
+    view.querySelector('#add-ev').addEventListener('click', () => eventDialog());
+  }
+
+  function bindWeekNav() {
+    view.querySelector('#prev').addEventListener('click', () => { state.week = D.shiftWeek(state.week, -1); render(); });
+    view.querySelector('#next').addEventListener('click', () => { state.week = D.shiftWeek(state.week, 1); render(); });
+    view.querySelector('#this').addEventListener('click', () => { state.week = D.isoWeekString(today()); render(); });
+  }
+
+  function recipeDialog(r = {}) {
+    openDialog(`<h2>${r.id ? 'Ändra recept' : 'Nytt recept'}</h2>
+      <form>
+        <div class="row"><label class="field" style="width:80px">Ikon<input class="input" name="emoji" value="${esc(r.emoji || '🍽️')}"></label>
+          <label class="field grow">Namn<input class="input" name="name" required value="${esc(r.name || '')}"></label></div>
+        <label class="field">Ingredienser (en per rad)<textarea class="input" name="ingredients" rows="5">${esc((r.ingredients || []).join('\n'))}</textarea></label>
+        <label class="field">Gör så här<textarea class="input" name="instructions" rows="4">${esc(r.instructions || '')}</textarea></label>
+        <label class="field">Taggar (kommaseparerade)<input class="input" name="tags" value="${esc((r.tags || []).join(', '))}"></label>
+        <div class="row">${r.id ? '<button type="button" class="btn danger" id="del-r">Ta bort</button>' : ''}<span class="grow"></span>
+          <button type="button" class="btn ghost" data-close>Avbryt</button><button class="btn">Spara</button></div>
+      </form>`, async (fd) => {
+      const body = { name: fd.get('name'), emoji: fd.get('emoji'), ingredients: lines(fd.get('ingredients')),
+        instructions: fd.get('instructions'), tags: fd.get('tags').split(',').map((t) => t.trim()).filter(Boolean) };
+      await api(r.id ? `/api/recipes/${r.id}` : '/api/recipes', { method: r.id ? 'PUT' : 'POST', body });
+    });
+    const del = dialog.querySelector('#del-r');
+    if (del) del.addEventListener('click', async () => { await api(`/api/recipes/${r.id}`, { method: 'DELETE' }); dialog.close(); render(); });
+  }
+
+  const recipeCard = (r, i, kind) => `<div class="recipe"><span class="emoji">${esc(r.emoji || '🍽️')}</span><h3>${esc(r.name)}</h3>
+    <div class="tags">${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+    <p class="dim" style="font-size:13px;margin:0">${esc(r.ingredients.slice(0, 4).join(', '))}${r.ingredients.length > 4 ? '…' : ''}</p>
+    <div class="row" style="margin-top:auto">${kind === 'tip'
+      ? `<button class="btn small" data-save-tip="${i}">＋ Spara recept</button>`
+      : `<button class="btn ghost small" data-edit="${i}">Visa / ändra</button>`}</div></div>`;
+
+  async function meals() {
+    const [{ days }, { recipes }, { suggestions }] = await Promise.all([
+      api(`/api/meals?week=${state.week}`), api('/api/recipes'), api('/api/recipes/suggestions?count=8'),
+    ]);
+    const tips = suggestions.filter((s) => s.source === 'tips');
+    view.innerHTML = `
+      <section class="glass card">
+        <div class="card-head"><span>🍽️</span><h2>Veckans middagar</h2><span class="badge">v. ${state.week.split('-W')[1]}</span><span class="spacer"></span>
+          <button class="btn ghost icon" id="prev" aria-label="Föregående vecka">‹</button><button class="btn ghost small" id="this">Denna vecka</button>
+          <button class="btn ghost icon" id="next" aria-label="Nästa vecka">›</button>
+          <button class="btn small" id="to-shop">🛒 Lägg ingredienser på listan</button></div>
+        ${mealWeekHTML(days)}
+      </section>
+      <section class="glass card">
+        <div class="card-head"><span>📖</span><h2>Våra recept</h2><span class="badge">${recipes.length}</span><span class="spacer"></span>
+          <button class="btn small" id="new-r">＋ Nytt recept</button></div>
+        ${recipes.length ? `<div class="grid2">${recipes.map((r, i) => recipeCard(r, i, 'own')).join('')}</div>`
+          : '<p class="empty-state">Inga egna recept än. Spara ett tips nedan eller skapa ett nytt.</p>'}
+      </section>
+      <section class="glass card">
+        <div class="card-head"><span>💡</span><h2>Recepttips</h2><span class="dim" style="font-size:13px">Klassiska vardagsrätter att låta sig inspireras av</span></div>
+        <div class="grid2">${tips.map((r, i) => recipeCard(r, i, 'tip')).join('')}</div>
+      </section>`;
+    bindWeekNav(); bindMealDays(view, days);
+    view.querySelector('#new-r').addEventListener('click', () => recipeDialog());
+    view.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => recipeDialog(recipes[Number(b.dataset.edit)])));
+    view.querySelectorAll('[data-save-tip]').forEach((b) => b.addEventListener('click', async () => {
+      const { name, emoji, ingredients, instructions, tags } = tips[Number(b.dataset.saveTip)];
+      await api('/api/recipes', { method: 'POST', body: { name, emoji, ingredients, instructions, tags } });
+      toast(`${name} sparat`); render();
+    }));
+    view.querySelector('#to-shop').addEventListener('click', async () => {
+      const { added } = await api(`/api/shopping/from-meals?week=${state.week}`, { method: 'POST' });
+      toast(added ? `${added} ingredienser lades till` : 'Inget nytt att lägga till (bara recept-kopplade middagar räknas)');
+      refreshCounts();
+    });
+  }
+
+  async function shopping() {
+    const { items } = await api('/api/shopping');
+    const open = items.filter((i) => !i.checked);
+    const done = items.filter((i) => i.checked);
+    const groups = {};
+    open.forEach((i) => { (groups[i.category] = groups[i.category] || []).push(i); });
+    const li = (i) => `<li class="${i.checked ? 'done' : ''}"><input type="checkbox" data-check="${i.id}" ${i.checked ? 'checked' : ''} aria-label="Bocka av ${esc(i.name)}">
+      <span class="grow">${i.quantity ? `<span class="qty">${esc(i.quantity)}</span>` : ''}${esc(i.name)} ${i.source ? `<span class="src">· ${esc(i.source)}</span>` : ''}</span>
+      <button class="btn ghost icon" data-del="${i.id}" aria-label="Ta bort">✕</button></li>`;
+    view.innerHTML = `<section class="glass card">
+      <div class="card-head"><span>🛒</span><h2>Inköpslistan</h2><span class="badge">${open.length} kvar</span><span class="spacer"></span>
+        <button class="btn ghost small" id="from-meals">＋ Från veckans middagar</button></div>
+      <form class="row" id="add-form"><input class="input grow" name="name" placeholder="Lägg till… (komma för flera: mjölk, bröd, 2 kg potatis)" autocomplete="off"><button class="btn">Lägg till</button></form>
+      ${open.length ? Object.keys(groups).sort().map((c) => `<div class="cat-title">${esc(c)}</div><ul class="list">${groups[c].map(li).join('')}</ul>`).join('')
+        : '<p class="empty-state">Listan är tom 🎉</p>'}
+      ${done.length ? `<div class="row" style="margin-top:20px"><div class="cat-title grow">I korgen (${done.length})</div>
+        <button class="btn ghost small" id="clear">Rensa avbockade</button></div><ul class="list">${done.map(li).join('')}</ul>` : ''}
+    </section>`;
+    view.querySelector('#add-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = e.target.name.value.trim();
+      if (!v) return;
+      await api('/api/shopping', { method: 'POST', body: { name: v } }); render();
+    });
+    view.querySelectorAll('[data-check]').forEach((c) => c.addEventListener('change', async () => {
+      await api(`/api/shopping/${c.dataset.check}`, { method: 'PATCH', body: { checked: c.checked } }); render();
+    }));
+    view.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+      await api(`/api/shopping/${b.dataset.del}`, { method: 'DELETE' }); render();
+    }));
+    const clear = view.querySelector('#clear');
+    if (clear) clear.addEventListener('click', async () => { await api('/api/shopping/checked', { method: 'DELETE' }); render(); });
+    view.querySelector('#from-meals').addEventListener('click', async () => {
+      const { added } = await api(`/api/shopping/from-meals?week=${D.isoWeekString(today())}`, { method: 'POST' });
+      toast(added ? `${added} ingredienser lades till` : 'Inget nytt att lägga till'); render();
+    });
+  }
+
+  async function notesView(kind, title, icon, placeholder) {
+    const { notes } = await api(`/api/notes?kind=${kind}`);
+    const isMsg = kind === 'message';
+    view.innerHTML = `<section class="glass card">
+      <div class="card-head"><span>${icon}</span><h2>${title}</h2><span class="badge">${notes.length}</span></div>
+      <form class="row" id="note-form" style="margin-bottom:12px">
+        ${isMsg ? `<select class="input" name="to" style="width:auto"><option value="">Till alla</option>${state.members.filter((m) => m.id !== state.me.id).map((m) => `<option>${esc(m.name)}</option>`).join('')}</select>` : ''}
+        <input class="input grow" name="text" placeholder="${esc(placeholder)}" autocomplete="off"><button class="btn">Spara</button></form>
+      ${notes.length ? `<ul class="list">${notes.map((n) => `<li class="${n.done ? 'done' : ''}">
+        ${isMsg ? `<input type="checkbox" data-done="${n.id}" ${n.done ? 'checked' : ''} aria-label="Klar">` : ''}
+        <span class="avatar" title="${esc(n.author || '')}">${esc(initials(n.author || '?'))}</span>
+        <span class="grow">${isMsg && n.to ? `<b>@${esc(n.to)}</b> ` : ''}${esc(n.text)}<br><span class="src">${esc(n.author || '')} · ${esc(n.created_at.slice(0, 16))}</span></span>
+        <button class="btn ghost icon" data-del="${n.id}" aria-label="Ta bort">✕</button></li>`).join('')}</ul>`
+        : '<p class="empty-state">Inget här än.</p>'}
+    </section>`;
+    view.querySelector('#note-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = e.target.text.value.trim();
+      if (!text) return;
+      await api('/api/notes', { method: 'POST', body: { kind, text, to: isMsg ? e.target.to.value : '' } }); render();
+    });
+    view.querySelectorAll('[data-done]').forEach((c) => c.addEventListener('change', async () => {
+      await api(`/api/notes/${c.dataset.done}`, { method: 'PATCH', body: { done: c.checked } }); render();
+    }));
+    view.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+      await api(`/api/notes/${b.dataset.del}`, { method: 'DELETE' }); render();
+    }));
+  }
+
+  async function users() {
+    const { users: list } = await api('/api/users');
+    state.members = list;
+    view.innerHTML = `<section class="glass card">
+      <div class="card-head"><span>👨‍👩‍👧</span><h2>Familjen</h2><span class="badge">${list.length}</span></div>
+      <ul class="list">${list.map((u) => `<li><span class="avatar">${esc(initials(u.name))}</span><span class="grow"><b>${esc(u.name)}</b><br><span class="src">${esc(u.email)}</span></span></li>`).join('')}</ul>
+      <h3 style="margin:24px 0 10px">Lägg till familjemedlem</h3>
+      <form id="member-form">
+        <div class="row"><label class="field grow">Namn<input class="input" name="name" required></label>
+          <label class="field grow">E-post<input class="input" name="email" type="email" required></label>
+          <label class="field grow">Lösenord<input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></label></div>
+        <button class="btn">Lägg till</button>
+      </form></section>`;
+    view.querySelector('#member-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      await api('/api/users', { method: 'POST', body: { name: f.name.value, email: f.email.value, password: f.password.value } });
+      toast('Medlem tillagd'); render();
+    });
+  }
+
+  // ---- router ------------------------------------------------------------------------
+  const ROUTES = {
+    '': ['overview', overview],
+    kalender: ['calendar', calendar],
+    middagar: ['meals', meals],
+    handla: ['shopping', shopping],
+    anteckningar: ['notes', () => notesView('note', 'Anteckningar', '📝', 'Skriv en anteckning…')],
+    ideer: ['ideas', () => notesView('idea', 'Projekt & idéer', '💡', 'Hylla i garaget, måla staketet…')],
+    meddelanden: ['messages', () => notesView('message', 'Meddelanden', '🔔', 'Kolla däcken…')],
+    anvandare: ['users', users],
+  };
+
+  async function render() {
+    const key = location.hash.replace(/^#\/?/, '');
+    const [name, fn] = ROUTES[key] || ROUTES[''];
+    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === name));
+    try { await fn(); await refreshCounts(); } catch (e) { if (e.message !== '401') console.error(e); }
+  }
+
+  async function boot() {
+    const { user } = await api('/api/auth/me');
+    state.me = user;
+    state.members = (await api('/api/users')).users;
+    document.getElementById('me-name').textContent = user.name;
+    document.getElementById('me-email').textContent = user.email;
+    document.getElementById('me-avatar').textContent = initials(user.name);
+    document.getElementById('logout').addEventListener('click', async () => {
+      await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login';
+    });
+    window.addEventListener('hashchange', render);
+    render();
+  }
+
+  boot().catch(() => {});
+})();

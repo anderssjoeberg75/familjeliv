@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Logga in · Familjeliv</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@500&display=swap">
+  <link rel="stylesheet" href="/static/css/theme.css">
+</head>
+<body>
+  <div class="auth-wrap">
+    <section class="auth glass">
+      <div class="brand"><span class="brand-mark">🏡</span> Familjeliv</div>
+      <h1 id="auth-title">Välkommen hem</h1>
+      <p class="muted" id="auth-sub">Logga in för att se veckan, middagarna och inköpslistan.</p>
+      <form id="login-form" novalidate>
+        <label class="field register-only hidden">Ditt namn
+          <input class="input" name="name" autocomplete="name"></label>
+        <label class="field register-only hidden">Hushållets namn
+          <input class="input" name="household" placeholder="Familjen Svensson"></label>
+        <label class="field">E-post
+          <input class="input" name="email" type="email" autocomplete="email" required></label>
+        <label class="field">Lösenord
+          <input class="input" name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+        <p class="error" id="auth-error" role="alert"></p>
+        <button class="btn" type="submit" id="auth-submit" style="width:100%">Logga in</button>
+      </form>
+      <p class="switch"><span id="switch-text">Ny här?</span> <button type="button" id="switch-mode">Skapa ett hushåll</button></p>
+    </section>
+  </div>
+  <script src="/static/js/login.js"></script>
+</body>
+</html>

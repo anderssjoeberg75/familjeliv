@@ -10,6 +10,8 @@ from app import db as database
 from app.routers import auth as auth_routes, events, meals, notes, recipes, shopping
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
+CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+       "font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'")
 
 
 def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -> FastAPI:
@@ -27,4 +29,23 @@ def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -
     app.include_router(shopping.router)
     app.include_router(events.router)
     app.include_router(notes.router)
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = CSP
+        return response
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/login", include_in_schema=False)
+    def login_page():
+        return FileResponse(STATIC / "login.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
