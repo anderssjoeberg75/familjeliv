@@ -95,4 +95,6 @@ def test_migration_removes_empty_meal_rows(tmp_path):
     conn.execute("INSERT INTO meals (household_id, date, title, recipe_id) VALUES (1, '2026-12-11', NULL, NULL)")
     conn.execute("INSERT INTO meals (household_id, date, title, recipe_id) VALUES (1, '2026-12-12', 'v1:x', NULL)")
     database.migrate(conn)
-    assert [r["date"] for r in conn.execute("SELECT date FROM meals")] == ["2026-12-12"]
+    rows = [r["date"] for r in conn.execute("SELECT date FROM meals")]
+    conn.close()
+    assert rows == ["2026-12-12"]

@@ -135,4 +135,6 @@ def test_migration_remembers_keys_already_on_the_list(tmp_path):
     conn.execute("INSERT INTO households (id, name) VALUES (1, 'x')")
     conn.execute("INSERT INTO shopping_items (household_id, name, category, source_key) VALUES (1, 'v1:a', 'v1:b', 'meal:k')")
     database.migrate(conn)
-    assert [tuple(r) for r in conn.execute("SELECT household_id, source_key FROM shopping_added_keys")] == [(1, "meal:k")]
+    rows = [tuple(r) for r in conn.execute("SELECT household_id, source_key FROM shopping_added_keys")]
+    conn.close()
+    assert rows == [(1, "meal:k")]
