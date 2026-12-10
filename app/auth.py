@@ -18,12 +18,14 @@ _DUMMY_HASH = _hasher.hash("dummy-password")
 
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with crypto.ARGON2_SLOTS:
+        return _hasher.hash(password)
 
 
 def verify_password(password_hash: str, password: str) -> bool:
     try:
-        return _hasher.verify(password_hash, password)
+        with crypto.ARGON2_SLOTS:
+            return _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False
 

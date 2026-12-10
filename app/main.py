@@ -3,13 +3,14 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import db as database
 from app.routers import auth as auth_routes, events, household, meals, notes, recipebank, recipes, shopping, widgets
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
+MAX_BODY = 1024 * 1024  # bytes; nothing the app accepts is anywhere near this
 CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'")
 
@@ -35,7 +36,11 @@ def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -
 
     @app.middleware("http")
     async def security_headers(request, call_next):
-        response = await call_next(request)
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > MAX_BODY:
+            response = JSONResponse({"detail": "För stor förfrågan"}, status_code=413)
+        else:
+            response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"

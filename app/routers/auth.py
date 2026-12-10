@@ -3,7 +3,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app import auth, crypto, keys
+from app import auth, crypto, keys, ratelimit
 from app.types import Text
 
 router = APIRouter(prefix="/api")
@@ -33,8 +33,19 @@ class PasswordChange(BaseModel):
 
 
 class Login(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=200)
+    password: str = Field(max_length=200)
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+def _limit(*checks: tuple[str, tuple[int, int]]) -> None:
+    """429 if any (key, (attempts, seconds)) is used up; every check is counted."""
+    allowed = [ratelimit.allow(key, *rule) for key, rule in checks]
+    if not all(allowed):
+        raise HTTPException(status_code=429, detail=ratelimit.TOO_MANY)
 
 
 # The same answer whatever the reason, so registering does not tell which addresses have an account.
@@ -83,6 +94,7 @@ def _user_row(db, user_id: int):
 
 @router.post("/auth/register", status_code=201)
 def register(data: Register, request: Request, response: Response):
+    _limit((f"register-ip:{_client_ip(request)}", ratelimit.REGISTER_PER_IP))
     db = request.app.state.db
     # No early "is the email taken?" check: a taken email is found by the INSERT, after the same slow
     # Argon2 work as a new account, so neither the answer nor its timing tells that an account exists.
@@ -112,6 +124,8 @@ def register(data: Register, request: Request, response: Response):
 
 @router.post("/auth/login")
 def login(data: Login, request: Request, response: Response):
+    _limit((f"login-ip:{_client_ip(request)}", ratelimit.LOGIN_PER_IP),
+           (f"login-email:{data.email.strip().lower()}", ratelimit.LOGIN_PER_EMAIL))
     row = auth.authenticate(request.app.state.db, data.email, data.password)
     if row is None:
         raise HTTPException(status_code=401, detail="Fel e-post eller lösenord")

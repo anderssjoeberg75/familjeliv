@@ -10,6 +10,7 @@ Each household has one random data key (DEK). It is never stored as is, only wra
 import base64
 import json
 import os
+import threading
 
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.hazmat.primitives import hashes
@@ -19,6 +20,10 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 PREFIX = "v1:"
 # OWASP's Argon2id recommendation; tests lower it (tests/conftest.py).
 KDF_PARAMS = {"time_cost": 3, "memory_cost": 64 * 1024, "parallelism": 4}
+# Each Argon2id run takes 64 MiB. Never more than this many at once, whatever the number of requests,
+# so a burst of logins cannot exhaust the server's memory (password hashing shares the limit).
+ARGON2_AT_ONCE = 4
+ARGON2_SLOTS = threading.BoundedSemaphore(ARGON2_AT_ONCE)
 
 
 def _b64e(b: bytes) -> str:
@@ -69,7 +74,8 @@ def dec_json(key: bytes, value: str):
 
 
 def kek_from_secret(secret: str, salt: bytes) -> bytes:
-    return hash_secret_raw(secret.encode(), salt, hash_len=32, type=Type.ID, **KDF_PARAMS)
+    with ARGON2_SLOTS:
+        return hash_secret_raw(secret.encode(), salt, hash_len=32, type=Type.ID, **KDF_PARAMS)
 
 
 def key_from_token(token: str) -> bytes:

@@ -32,6 +32,15 @@ def user(client):
 
 
 @pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    """Attempt counters are global; each test starts from zero."""
+    from app import ratelimit
+    ratelimit.clear()
+    yield
+    ratelimit.clear()
+
+
+@pytest.fixture(autouse=True)
 def no_network(request, monkeypatch):
     """Tests never call real APIs; a test that needs one patches app.external.get_json.
     tests/test_external.py tests get_json itself, against a mocked httpx transport."""

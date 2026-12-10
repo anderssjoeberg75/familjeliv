@@ -35,6 +35,12 @@ samma modell som HealthChat):
   inbjudningskoden byts, så att personen inte kan gå med igen. Bara administratörer ser koden.
   Hushållsnyckeln byts inte: den som en gång varit medlem skulle i teorin kunna läsa en läckt
   kopia av databasen.
+- **Begränsade försök:** högst 5 inloggningar per e-postadress på 5 minuter, 20 per IP-adress och
+  minut och 10 registreringar per IP-adress på 10 minuter (sedan svar 429). Högst fyra
+  Argon2id-beräkningar körs samtidigt, så en störtflod av inloggningar kan inte äta upp minnet.
+  Förfrågningar större än 1 MB avvisas. Bakom en omvänd proxy: starta uvicorn med
+  `--proxy-headers --forwarded-allow-ips=<proxyns adress>` så att begränsningen gäller besökarens
+  IP-adress och inte proxyns.
 - Databaser skapade före krypteringen kan inte uppgraderas: radera `data/familjeliv.db` och skapa
   hushållet på nytt.
 
