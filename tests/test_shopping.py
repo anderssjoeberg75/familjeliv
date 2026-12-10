@@ -138,3 +138,68 @@ def test_migration_remembers_keys_already_on_the_list(tmp_path):
     rows = [tuple(r) for r in conn.execute("SELECT household_id, source_key FROM shopping_added_keys")]
     conn.close()
     assert rows == [(1, "meal:k")]
+
+
+# --- #20: nyckeln byggde på ingrediensens position, så en ändrad recept gav fel ingredienser ---
+
+def _tacos(client, ingredients):
+    rid = client.post("/api/recipes", json={"name": "Tacos", "ingredients": ingredients}).json()["id"]
+    client.put("/api/meals/2026-12-11", json={"recipe_id": rid})
+    return rid
+
+
+def _names(client):
+    return sorted(i["name"] for i in client.get("/api/shopping").json()["items"])
+
+
+def test_from_meals_after_ingredient_added_first(client, user):
+    """#20: en ny ingrediens först i receptet lades aldrig till och tacoskal dubblerades."""
+    rid = _tacos(client, ["färs", "tacoskal"])
+    assert client.post("/api/shopping/from-meals?week=2026-W50").json() == {"added": 2}
+    client.put(f"/api/recipes/{rid}", json={"name": "Tacos", "ingredients": ["gräddfil", "färs", "tacoskal"]})
+    assert client.post("/api/shopping/from-meals?week=2026-W50").json() == {"added": 1}
+    assert _names(client) == ["färs", "gräddfil", "tacoskal"]
+
+
+def test_from_meals_after_ingredient_replaced(client, user):
+    """#20: en ny ingrediens på en borttagen ingrediens plats lades inte till."""
+    rid = _tacos(client, ["färs", "tacoskal"])
+    client.post("/api/shopping/from-meals?week=2026-W50")
+    client.put(f"/api/recipes/{rid}", json={"name": "Tacos", "ingredients": ["färs", "salsa"]})
+    assert client.post("/api/shopping/from-meals?week=2026-W50").json() == {"added": 1}
+    assert _names(client) == ["färs", "salsa", "tacoskal"]
+
+
+def test_ingredient_key_ignores_case_and_spaces():
+    from app.shopping_logic import ingredient_key
+    k = b"k" * 32
+    assert ingredient_key(k, "2026-12-11", 1, "Färs ") == ingredient_key(k, "2026-12-11", 1, " färs")
+    assert ingredient_key(k, "2026-12-11", 1, "färs") != ingredient_key(k, "2026-12-12", 1, "färs")
+    assert ingredient_key(k, "2026-12-11", 1, "färs") != ingredient_key(k, "2026-12-11", 2, "färs")
+    assert ingredient_key(k, "2026-12-11", 1, "färs") != ingredient_key(b"x" * 32, "2026-12-11", 1, "färs")
+
+
+def test_ingredient_text_is_not_in_the_keys(app, client, user):
+    """#20: nyckeln lagras okrypterat, så ingrediensens text får inte synas i den."""
+    _tacos(client, ["Hemlighetsfärs"])
+    client.post("/api/shopping/from-meals?week=2026-W50")
+    keys = [r[0] for r in app.state.db.execute("SELECT source_key FROM shopping_added_keys")]
+    keys += [r[0] for r in app.state.db.execute("SELECT source_key FROM shopping_items")]
+    assert keys and not any("emlighet" in (k or "").lower() for k in keys)
+
+
+def test_old_position_keys_are_converted_without_duplicates(app, client, user):
+    """#20: listor från före uppdateringen har nycklar med position; de ska inte ge dubbletter."""
+    rid = _tacos(client, ["färs", "tacoskal"])
+    client.post("/api/shopping/from-meals?week=2026-W50")
+    db = app.state.db
+    db.execute("DELETE FROM shopping_added_keys")
+    db.execute("UPDATE shopping_items SET source_key = NULL")
+    hid = db.execute("SELECT household_id FROM users").fetchone()[0]
+    for i in range(2):
+        db.execute("INSERT INTO shopping_added_keys (household_id, source_key) VALUES (?, ?)",
+                   (hid, f"meal:2026-12-11:{rid}:{i}"))
+    assert client.post("/api/shopping/from-meals?week=2026-W50").json() == {"added": 0}
+    assert _names(client) == ["färs", "tacoskal"]
+    old = db.execute("SELECT COUNT(*) FROM shopping_added_keys WHERE source_key LIKE 'meal:%'").fetchone()[0]
+    assert old == 0

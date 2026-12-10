@@ -3,10 +3,12 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db as database
+from app import crypto, db as database
+from app.bodylimit import BodyLimit
 from app.routers import auth as auth_routes, events, household, meals, notes, recipebank, recipes, shopping, widgets
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -48,13 +50,20 @@ def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -
     app.include_router(notes.router)
     app.include_router(widgets.router)
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        """Like FastAPI's default 422, but without echoing the client's input (passwords, huge fields)."""
+        return JSONResponse({"detail": [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]}
+                                        for e in exc.errors()]}, status_code=422)
+
+    @app.exception_handler(crypto.Busy)
+    async def busy(request, exc):
+        return JSONResponse({"detail": "Servern är upptagen just nu. Försök igen om en stund."},
+                            status_code=503, headers={"Retry-After": "10"})
+
     @app.middleware("http")
     async def security_headers(request, call_next):
-        length = request.headers.get("content-length", "")
-        if length.isdigit() and int(length) > MAX_BODY:
-            response = JSONResponse({"detail": "För stor förfrågan"}, status_code=413)
-        else:
-            response = await call_next(request)
+        response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
@@ -62,6 +71,8 @@ def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -
         if secure_cookies:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
+
+    app.add_middleware(BodyLimit, max_bytes=MAX_BODY)  # outermost: counts bytes as they arrive
 
     @app.get("/", include_in_schema=False)
     def index():

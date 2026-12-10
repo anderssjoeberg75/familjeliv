@@ -66,3 +66,28 @@ def test_docs_can_be_turned_on(make_app, monkeypatch):
     client = TestClient(make_app(secure_cookies=False))
     assert client.get("/docs").status_code == 200
     assert client.get("/openapi.json").status_code == 200
+
+
+def test_chunked_body_over_limit_is_rejected(client):
+    """#16: en kropp utan Content-Length (chunked) passerade storleksgränsen och lästes in helt."""
+    r = client.post("/api/auth/login", content=(b"x" * 65536 for _ in range(32)),
+                    headers={"content-type": "application/json"})
+    assert r.status_code == 413
+    assert r.json()["detail"] == "För stor förfrågan"
+
+
+def test_small_chunked_body_still_works(client, user):
+    """#16: gränsen får inte stoppa vanliga chunked-förfrågningar."""
+    import json
+    body = json.dumps({"email": "johanna@example.com", "password": "hemligt123"}).encode()
+    r = client.post("/api/auth/login", content=(body[i:i + 5] for i in range(0, len(body), 5)),
+                    headers={"content-type": "application/json"})
+    assert r.status_code == 200
+
+
+def test_validation_errors_do_not_echo_input(client):
+    """#16: 422-svaret ekade tillbaka hela indatat (även lösenord)."""
+    r = client.post("/api/auth/login", json={"email": "a@example.com", "password": "A" * 300})
+    assert r.status_code == 422
+    assert "AAAA" not in r.text
+    assert r.json()["detail"][0]["msg"]

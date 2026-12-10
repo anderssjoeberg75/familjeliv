@@ -3,8 +3,10 @@ shared in the recipe bank is stored readable on purpose, since every user may re
 import json
 from datetime import date, timedelta
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app import crypto
 from app.auth import current_user
@@ -12,14 +14,17 @@ from app.types import Text
 
 router = APIRouter(prefix="/api/recipes")
 FIELDS = ("name", "emoji", "ingredients", "instructions", "tags")
+MAX_SHARED_PER_HOUSEHOLD = 200
+Ingredient = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+Tag = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
 
 
 class RecipeIn(BaseModel):
     name: Text(120)
     emoji: str = Field(default="", max_length=8)
-    ingredients: list[str] = Field(default_factory=list, max_length=100)
+    ingredients: list[Ingredient] = Field(default_factory=list, max_length=100)
     instructions: str = Field(default="", max_length=10000)
-    tags: list[str] = Field(default_factory=list, max_length=20)
+    tags: list[Tag] = Field(default_factory=list, max_length=20)
     shared: bool = False
 
 
@@ -99,14 +104,27 @@ def _values(data: RecipeIn) -> dict:
             "instructions": data.instructions, "tags": _clean(data.tags)}
 
 
+def _check_share_cap(db, household_id: int, except_id: int | None = None) -> None:
+    """Shared recipes are downloaded by every user, so one household may share only so many.
+    Call inside a transaction."""
+    count = db.execute("SELECT COUNT(*) FROM recipes WHERE household_id = ? AND shared = 1 AND id != ?",
+                       (household_id, except_id or 0)).fetchone()[0]
+    if count >= MAX_SHARED_PER_HOUSEHOLD:
+        raise HTTPException(status_code=422, detail=f"Ett hushåll kan dela högst {MAX_SHARED_PER_HOUSEHOLD} "
+                                                    "recept i receptbanken")
+
+
 @router.post("", status_code=201)
 def create_recipe(data: RecipeIn, request: Request, user=Depends(current_user)):
     db = request.app.state.db
-    rid = db.execute(
-        "INSERT INTO recipes (household_id, name, emoji, ingredients, instructions, tags, shared, author_id, "
-        "author_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (user["household_id"], *stored_fields(_values(data), data.shared, user["dek"]), int(data.shared),
-         user["id"], user["name"] if data.shared else None)).lastrowid
+    with db.transaction():
+        if data.shared:
+            _check_share_cap(db, user["household_id"])
+        rid = db.execute(
+            "INSERT INTO recipes (household_id, name, emoji, ingredients, instructions, tags, shared, author_id, "
+            "author_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user["household_id"], *stored_fields(_values(data), data.shared, user["dek"]), int(data.shared),
+             user["id"], user["name"] if data.shared else None)).lastrowid
     return to_dict(get_owned(db, rid, user["household_id"]), user["dek"])
 
 
@@ -118,11 +136,15 @@ def get_recipe(rid: int, request: Request, user=Depends(current_user)):
 @router.put("/{rid}")
 def update_recipe(rid: int, data: RecipeIn, request: Request, user=Depends(current_user)):
     db = request.app.state.db
-    old = get_owned(db, rid, user["household_id"])
-    # The bank shows who shared it; keep the original sharer, or name whoever shares it now.
-    author = (old["author_name"] or user["name"]) if data.shared else None
-    db.execute("UPDATE recipes SET name=?, emoji=?, ingredients=?, instructions=?, tags=?, shared=?, author_name=? "
-               "WHERE id=?", (*stored_fields(_values(data), data.shared, user["dek"]), int(data.shared), author, rid))
+    with db.transaction():
+        old = get_owned(db, rid, user["household_id"])
+        if data.shared and not old["shared"]:
+            _check_share_cap(db, user["household_id"], except_id=rid)
+        # The bank shows who shared it; keep the original sharer, or name whoever shares it now.
+        author = (old["author_name"] or user["name"]) if data.shared else None
+        db.execute("UPDATE recipes SET name=?, emoji=?, ingredients=?, instructions=?, tags=?, shared=?, "
+                   "author_name=? WHERE id=?",
+                   (*stored_fields(_values(data), data.shared, user["dek"]), int(data.shared), author, rid))
     return to_dict(get_owned(db, rid, user["household_id"]), user["dek"])
 
 

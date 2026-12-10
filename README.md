@@ -35,9 +35,17 @@ samma modell som HealthChat):
   inbjudningskoden byts, så att personen inte kan gå med igen. Bara administratörer ser koden.
   Hushållsnyckeln byts inte: den som en gång varit medlem skulle i teorin kunna läsa en läckt
   kopia av databasen.
-- **Begränsade försök:** högst 5 inloggningar per e-postadress på 5 minuter, 20 per IP-adress och
-  minut och 10 registreringar per IP-adress på 10 minuter (sedan svar 429). Högst fyra
-  Argon2id-beräkningar körs samtidigt, så en störtflod av inloggningar kan inte äta upp minnet.
+- **Inbjudningslänken** har koden efter `#` (`/login#kod=...`). Den delen skickas aldrig till
+  servern och hamnar därför inte i serverns loggar. Äldre länkar med `?kod=` fungerar fortfarande,
+  men har kunnat hamna i loggar – har ni delat en sådan, tryck *Ny kod* under *Hushåll*.
+- **Begränsade försök:** högst 5 misslyckade inloggningar per e-postadress och IP-adress på 5
+  minuter, 50 misslyckade per e-postadress och timme och 20 försök per IP-adress och minut. Lyckade
+  inloggningar räknas inte, så ingen kan låsa ute en familjemedlem från en annan adress. Högst 10
+  registreringar per IP-adress på 10 minuter, 5 lösenordsbyten per kvart (5 fel nuvarande lösenord
+  i rad loggar ut alla enheter) och 10 nya medlemmar per timme (sedan svar 429). Högst fyra
+  Argon2id-beräkningar körs samtidigt; den som väntar mer än 10 sekunder får 503.
+- **Storleksgräns:** en förfrågan får vara högst 1 MiB, även utan `Content-Length` (chunked).
+  Sätt gärna samma gräns i den omvända proxyn (`client_max_body_size 1m;` i nginx).
   Förfrågningar större än 1 MB avvisas. Bakom en omvänd proxy: starta uvicorn med
   `--proxy-headers --forwarded-allow-ips=<proxyns adress>` så att begränsningen gäller besökarens
   IP-adress och inte proxyns.

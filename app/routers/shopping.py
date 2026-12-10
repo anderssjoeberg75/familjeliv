@@ -8,7 +8,7 @@ from app import crypto
 from app.auth import current_user
 from app.dates import current_iso_week, week_days
 from app.routers.recipes import read_fields
-from app.shopping_logic import categorize, split_items, split_quantity
+from app.shopping_logic import categorize, ingredient_key, split_items, split_quantity
 
 router = APIRouter(prefix="/api/shopping")
 
@@ -72,7 +72,8 @@ def add_items(data: ItemIn, request: Request, user=Depends(current_user)):
 @router.post("/from-meals")
 def add_from_meals(request: Request, week: str | None = None, user=Depends(current_user)):
     """Put the ingredients of the week's planned recipes on the list. Running it again adds nothing,
-    not even after the items were bought and cleared: each (day, recipe, ingredient) has a source_key."""
+    not even after the items were bought and cleared: each (day, recipe, ingredient text) has a
+    source_key (shopping_logic.ingredient_key)."""
     days = week_days(week or current_iso_week())
     db = request.app.state.db
     rows = db.execute(
@@ -82,11 +83,30 @@ def add_from_meals(request: Request, week: str | None = None, user=Depends(curre
     added = 0
     for r in rows:
         recipe = read_fields(r, user["dek"])
-        for i, ingredient in enumerate(recipe["ingredients"]):
-            key = f"meal:{r['date']}:{r['id']}:{i}"
+        _convert_position_keys(db, user, r["date"], r["id"], recipe["ingredients"])
+        for ingredient in recipe["ingredients"]:
+            key = ingredient_key(user["dek"], r["date"], r["id"], ingredient)
             if insert_item(db, user, ingredient, source=recipe["name"], source_key=key):
                 added += 1
     return {"added": added}
+
+
+def _convert_position_keys(db, user, day: str, recipe_id: int, ingredients: list[str]) -> None:
+    """Keys from before #20 held the ingredient's position ("meal:{day}:{recipe}:{index}"). Turn them
+    into text keys once, read against the recipe as it is now, so upgrading adds no duplicates."""
+    hid, prefix = user["household_id"], f"meal:{day}:{recipe_id}:"
+    old = {r["source_key"] for r in db.execute(
+        "SELECT source_key FROM shopping_added_keys WHERE household_id = ? AND substr(source_key, 1, ?) = ?",
+        (hid, len(prefix), prefix))}
+    if not old:
+        return
+    with db.transaction():
+        for i, ingredient in enumerate(ingredients):
+            if prefix + str(i) in old:
+                db.execute("INSERT OR IGNORE INTO shopping_added_keys (household_id, source_key) VALUES (?, ?)",
+                           (hid, ingredient_key(user["dek"], day, recipe_id, ingredient)))
+        db.execute("DELETE FROM shopping_added_keys WHERE household_id = ? AND substr(source_key, 1, ?) = ?",
+                   (hid, len(prefix), prefix))
 
 
 @router.patch("/{iid}")

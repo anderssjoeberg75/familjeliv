@@ -42,10 +42,10 @@ def _client_ip(request: Request) -> str:
 
 
 def _limit(*checks: tuple[str, tuple[int, int]]) -> None:
-    """429 if any (key, (attempts, seconds)) is used up; every check is counted."""
-    allowed = [ratelimit.allow(key, *rule) for key, rule in checks]
-    if not all(allowed):
-        raise HTTPException(status_code=429, detail=ratelimit.TOO_MANY)
+    """429 at the first (key, (attempts, seconds)) that is used up; later checks are then not counted."""
+    for key, rule in checks:
+        if not ratelimit.allow(key, *rule):
+            raise HTTPException(status_code=429, detail=ratelimit.TOO_MANY)
 
 
 # The same answer whatever the reason, so registering does not tell which addresses have an account.
@@ -124,10 +124,19 @@ def register(data: Register, request: Request, response: Response):
 
 @router.post("/auth/login")
 def login(data: Login, request: Request, response: Response):
-    _limit((f"login-ip:{_client_ip(request)}", ratelimit.LOGIN_PER_IP),
-           (f"login-email:{data.email.strip().lower()}", ratelimit.LOGIN_PER_EMAIL))
+    ip = _client_ip(request)
+    _limit((f"login-ip:{ip}", ratelimit.LOGIN_PER_IP))
+    email = data.email.strip().lower()
+    # Only failed attempts count per email: per (email, IP), so a stranger elsewhere cannot lock a
+    # member out, and per email from anywhere, so guessing from many addresses is stopped too.
+    fails = ((f"login-fail:{email}|{ip}", ratelimit.LOGIN_PER_EMAIL),
+             (f"login-fail:{email}", ratelimit.LOGIN_FAILS_PER_EMAIL))
+    if any(ratelimit.is_blocked(key, *rule) for key, rule in fails):
+        raise HTTPException(status_code=429, detail=ratelimit.TOO_MANY)
     row = auth.authenticate(request.app.state.db, data.email, data.password)
     if row is None:
+        for key, (_, window) in fails:
+            ratelimit.hit(key, window)
         raise HTTPException(status_code=401, detail="Fel e-post eller lösenord")
     dek = keys.unlock_with_password(row, data.password)
     _start_session(request, response, row["id"], dek)
@@ -146,10 +155,18 @@ def logout(request: Request, response: Response):
 def change_password(data: PasswordChange, request: Request, user=Depends(auth.current_user)):
     """A new password. The household key is locked again with it, and every other session (other
     devices) is logged out; this one stays."""
+    _limit((f"password-user:{user['id']}", ratelimit.PASSWORD_CHANGE_PER_USER),
+           (f"password-ip:{_client_ip(request)}", ratelimit.LOGIN_PER_IP))
     db = request.app.state.db
     row = _user_row(db, user["id"])
+    fails = f"password-fail:{user['id']}"
     if not auth.verify_password(row["password_hash"], data.current_password):
+        # Someone with a stolen session guessing the real password: end every session.
+        if ratelimit.hit(fails, ratelimit.PASSWORD_CHANGE_PER_USER[1]) >= ratelimit.PASSWORD_FAILS_BEFORE_LOGOUT:
+            ratelimit.forget(fails)
+            auth.delete_user_sessions(db, user["id"])
         raise HTTPException(status_code=401, detail="Fel nuvarande lösenord")
+    ratelimit.forget(fails)
     salt, wrapped = keys.lock_for_password(user["dek"], data.new_password)
     password_hash = auth.hash_password(data.new_password)
     with db.transaction():
@@ -180,7 +197,12 @@ def list_users(request: Request, user=Depends(auth.current_user)):
 
 @router.post("/users", status_code=201)
 def add_member(data: NewMember, request: Request, user=Depends(auth.require_admin)):
+    _limit((f"add-member:{user['id']}", ratelimit.ADD_MEMBER_PER_USER))
     db = request.app.state.db
+    # Admins only, so checking first tells a stranger nothing; it saves two Argon2 runs. The INSERT
+    # still catches the race.
+    if db.execute("SELECT 1 FROM users WHERE email = ?", (data.email.strip(),)).fetchone():
+        raise HTTPException(status_code=409, detail=NOT_CREATED)
     prepared = _prepare_user(data, user["dek"])
     with db.transaction():
         user_id = _insert_user(db, user["household_id"], prepared)

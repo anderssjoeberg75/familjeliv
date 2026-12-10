@@ -76,3 +76,11 @@ def test_occurrences_stop_at_the_last_representable_date():
         [date(9999, 12, 30), date(9999, 12, 31)]
     assert occurrences(date(9999, 12, 1), "weekly", date(9999, 12, 1), date(9999, 12, 31))[-1] == date(9999, 12, 29)
     assert occurrences(date(9999, 1, 31), "monthly", date(9999, 1, 1), date(9999, 12, 31))[-1] == date(9999, 12, 31)
+
+
+@pytest.mark.parametrize("repeat,span", [("none", None), ("daily", 0), ("weekly", 6), ("biweekly", 13),
+                                         ("monthly", 27), ("yearly", 364)])
+def test_max_span_is_shorter_than_the_repeat_interval(repeat, span):
+    """#15: ett återkommande tillfälle måste sluta innan nästa börjar."""
+    from app.recurrence import max_span
+    assert max_span(repeat) == span

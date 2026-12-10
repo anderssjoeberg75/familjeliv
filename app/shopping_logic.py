@@ -1,4 +1,6 @@
-"""Pure helpers for the shopping list: store section and quantity parsing."""
+"""Pure helpers for the shopping list: store section, quantity parsing and ingredient keys."""
+import hashlib
+import hmac
 import re
 
 # First match wins, so more specific words come before general ones ("fryst" before "spenat",
@@ -47,3 +49,13 @@ _ITEM_SEP = re.compile(r"(?<!\d),|,(?!\d)")
 
 def split_items(text: str) -> list[str]:
     return [p.strip() for p in _ITEM_SEP.split(text) if p.strip()]
+
+
+def ingredient_key(dek: bytes, day: str, recipe_id: int, ingredient: str) -> str:
+    """Remembers that a planned recipe's ingredient was put on the list. Built from the ingredient's
+    text (case and extra spaces ignored), not its position, so editing the recipe keeps it right.
+    The key is stored unencrypted (unique index), so the text goes through an HMAC with the
+    household key and cannot be read or guessed from the database."""
+    norm = " ".join(ingredient.lower().split())
+    digest = hmac.new(dek, norm.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"meal2:{day}:{recipe_id}:{digest}"
