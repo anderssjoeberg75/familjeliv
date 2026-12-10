@@ -155,10 +155,18 @@ def logout(request: Request, response: Response):
 def change_password(data: PasswordChange, request: Request, user=Depends(auth.current_user)):
     """A new password. The household key is locked again with it, and every other session (other
     devices) is logged out; this one stays."""
+    _limit((f"password-user:{user['id']}", ratelimit.PASSWORD_CHANGE_PER_USER),
+           (f"password-ip:{_client_ip(request)}", ratelimit.LOGIN_PER_IP))
     db = request.app.state.db
     row = _user_row(db, user["id"])
+    fails = f"password-fail:{user['id']}"
     if not auth.verify_password(row["password_hash"], data.current_password):
+        # Someone with a stolen session guessing the real password: end every session.
+        if ratelimit.hit(fails, ratelimit.PASSWORD_CHANGE_PER_USER[1]) >= ratelimit.PASSWORD_FAILS_BEFORE_LOGOUT:
+            ratelimit.forget(fails)
+            auth.delete_user_sessions(db, user["id"])
         raise HTTPException(status_code=401, detail="Fel nuvarande lösenord")
+    ratelimit.forget(fails)
     salt, wrapped = keys.lock_for_password(user["dek"], data.new_password)
     password_hash = auth.hash_password(data.new_password)
     with db.transaction():
@@ -189,7 +197,12 @@ def list_users(request: Request, user=Depends(auth.current_user)):
 
 @router.post("/users", status_code=201)
 def add_member(data: NewMember, request: Request, user=Depends(auth.require_admin)):
+    _limit((f"add-member:{user['id']}", ratelimit.ADD_MEMBER_PER_USER))
     db = request.app.state.db
+    # Admins only, so checking first tells a stranger nothing; it saves two Argon2 runs. The INSERT
+    # still catches the race.
+    if db.execute("SELECT 1 FROM users WHERE email = ?", (data.email.strip(),)).fetchone():
+        raise HTTPException(status_code=409, detail=NOT_CREATED)
     prepared = _prepare_user(data, user["dek"])
     with db.transaction():
         user_id = _insert_user(db, user["household_id"], prepared)

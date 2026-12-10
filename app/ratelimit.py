@@ -28,6 +28,7 @@ LOGIN_PER_IP = (20, 60)
 REGISTER_PER_IP = (10, 600)
 PASSWORD_CHANGE_PER_USER = (5, 900)
 ADD_MEMBER_PER_USER = (10, 3600)
+PASSWORD_FAILS_BEFORE_LOGOUT = 5    # wrong current passwords in a row → every session is ended
 TOO_MANY = "För många försök. Vänta en stund och försök igen."
 
 

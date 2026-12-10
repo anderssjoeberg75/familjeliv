@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db as database
+from app import crypto, db as database
 from app.bodylimit import BodyLimit
 from app.routers import auth as auth_routes, events, household, meals, notes, recipebank, recipes, shopping, widgets
 
@@ -55,6 +55,11 @@ def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -
         """Like FastAPI's default 422, but without echoing the client's input (passwords, huge fields)."""
         return JSONResponse({"detail": [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]}
                                         for e in exc.errors()]}, status_code=422)
+
+    @app.exception_handler(crypto.Busy)
+    async def busy(request, exc):
+        return JSONResponse({"detail": "Servern är upptagen just nu. Försök igen om en stund."},
+                            status_code=503, headers={"Retry-After": "10"})
 
     @app.middleware("http")
     async def security_headers(request, call_next):

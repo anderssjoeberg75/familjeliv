@@ -25,13 +25,13 @@ _DUMMY_HASH = _hasher.hash("dummy-password")
 
 
 def hash_password(password: str) -> str:
-    with crypto.ARGON2_SLOTS:
+    with crypto.argon2_slot():
         return _hasher.hash(password)
 
 
 def verify_password(password_hash: str, password: str) -> bool:
     try:
-        with crypto.ARGON2_SLOTS:
+        with crypto.argon2_slot():
             return _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False

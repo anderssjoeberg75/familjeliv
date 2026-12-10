@@ -8,6 +8,7 @@ Each household has one random data key (DEK). It is never stored as is, only wra
   the token, so the database alone cannot unlock it).
 """
 import base64
+import contextlib
 import json
 import os
 import threading
@@ -24,6 +25,22 @@ KDF_PARAMS = {"time_cost": 3, "memory_cost": 64 * 1024, "parallelism": 4}
 # so a burst of logins cannot exhaust the server's memory (password hashing shares the limit).
 ARGON2_AT_ONCE = 4
 ARGON2_SLOTS = threading.BoundedSemaphore(ARGON2_AT_ONCE)
+ARGON2_WAIT = 10.0  # seconds a request may wait for a slot before the server answers "busy"
+
+
+class Busy(Exception):
+    """Every Argon2 slot stayed taken for ARGON2_WAIT seconds."""
+
+
+@contextlib.contextmanager
+def argon2_slot():
+    slots = ARGON2_SLOTS
+    if not slots.acquire(timeout=ARGON2_WAIT):
+        raise Busy()
+    try:
+        yield
+    finally:
+        slots.release()
 
 
 def _b64e(b: bytes) -> str:
@@ -74,7 +91,7 @@ def dec_json(key: bytes, value: str):
 
 
 def kek_from_secret(secret: str, salt: bytes) -> bytes:
-    with ARGON2_SLOTS:
+    with argon2_slot():
         return hash_secret_raw(secret.encode(), salt, hash_len=32, type=Type.ID, **KDF_PARAMS)
 
 

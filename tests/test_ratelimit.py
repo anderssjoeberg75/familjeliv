@@ -102,12 +102,12 @@ def test_password_hashing_shares_the_limit(monkeypatch):
     seen = []
     original = crypto.ARGON2_SLOTS
 
-    class Spy:
-        def __enter__(self):
-            seen.append("in"); return original.__enter__()
+    class Spy:  # #18: slots are taken with acquire(timeout=...) so the wait is bounded
+        def acquire(self, timeout=None):
+            seen.append("in"); return original.acquire(timeout=timeout)
 
-        def __exit__(self, *exc):
-            return original.__exit__(*exc)
+        def release(self):
+            original.release()
     monkeypatch.setattr(crypto, "ARGON2_SLOTS", Spy())
     h = auth.hash_password("hemligt123")
     auth.verify_password(h, "hemligt123")
@@ -191,3 +191,65 @@ def test_distributed_guessing_is_still_stopped(client, user, ip, monkeypatch):
         assert login(client).status_code == 401
     ip[0] = "192.0.2.1"
     assert login(client).status_code == 429
+
+
+# --- #18: lösenordsbyte och "lägg till medlem" saknade försöksgräns ---
+
+def change(client, current, new="nyttlosen1"):
+    return client.post("/api/auth/password", json={"current_password": current, "new_password": new})
+
+
+def test_password_change_is_rate_limited_per_user(client, user):
+    """#18: lösenordsbyte kunde provas obegränsat (Argon2 varje gång)."""
+    pw = ["hemligt123", "nyttlosen1"]
+    n = ratelimit.PASSWORD_CHANGE_PER_USER[0]
+    codes = [change(client, pw[i % 2], pw[(i + 1) % 2]).status_code for i in range(n + 1)]
+    assert codes == [204] * n + [429]
+
+
+def test_repeated_wrong_current_password_logs_out_everywhere(client, user):
+    """#18: med en stulen session kunde medlemmens riktiga lösenord gissas fram obegränsat."""
+    codes = [change(client, f"fel{i}xxxxx").status_code for i in range(ratelimit.PASSWORD_FAILS_BEFORE_LOGOUT)]
+    assert codes == [401] * len(codes)
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_a_correct_change_resets_the_failure_count(client, user):
+    for i in range(ratelimit.PASSWORD_FAILS_BEFORE_LOGOUT - 1):
+        change(client, f"fel{i}xxxxx")
+    assert change(client, "hemligt123").status_code == 204
+    change(client, "felxxxxxxx")
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_add_member_is_rate_limited_per_admin(client, user):
+    """#18: "lägg till medlem" kör Argon2 två gånger per anrop utan gräns."""
+    n = ratelimit.ADD_MEMBER_PER_USER[0]
+    codes = [client.post("/api/users", json={"name": "B", "email": f"b{i}@example.com",
+                                             "password": "hemligt123"}).status_code for i in range(n + 1)]
+    assert codes == [201] * n + [429]
+
+
+def test_add_member_with_taken_email_skips_argon2(client, user, monkeypatch):
+    """#18: upptagen e-post upptäcktes först efter två Argon2-beräkningar."""
+    from app import auth
+    def boom(*a, **k):
+        raise AssertionError("Argon2 ska inte köras för en upptagen e-post")
+    monkeypatch.setattr(auth, "hash_password", boom)
+    monkeypatch.setattr(crypto, "kek_from_secret", boom)
+    r = client.post("/api/users", json={"name": "B", "email": "johanna@example.com", "password": "hemligt123"})
+    assert r.status_code == 409
+
+
+def test_argon2_wait_is_bounded_and_answers_503(client, user, monkeypatch):
+    """#18: en väntande Argon2-förfrågan blockerade en tråd obegränsat; nu 503 efter en stund."""
+    monkeypatch.setattr(crypto, "ARGON2_SLOTS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(crypto, "ARGON2_WAIT", 0.05)
+    crypto.ARGON2_SLOTS.acquire()
+    try:
+        client.post("/api/auth/logout")
+        r = client.post("/api/auth/login", json={"email": "johanna@example.com", "password": "hemligt123"})
+    finally:
+        crypto.ARGON2_SLOTS.release()
+    assert r.status_code == 503
+    assert "upptagen" in r.json()["detail"]
