@@ -27,6 +27,11 @@ class ColorIn(BaseModel):
     color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
 
 
+class PasswordChange(BaseModel):
+    current_password: str = Field(max_length=200)
+    new_password: str = Field(min_length=8, max_length=200)
+
+
 class Login(BaseModel):
     email: str
     password: str
@@ -117,6 +122,30 @@ def logout(request: Request, response: Response):
     token = request.cookies.get(auth.COOKIE)
     if token:
         auth.delete_session(request.app.state.db, token)
+    response.delete_cookie(auth.COOKIE)
+
+
+@router.post("/auth/password", status_code=204)
+def change_password(data: PasswordChange, request: Request, user=Depends(auth.current_user)):
+    """A new password. The household key is locked again with it, and every other session (other
+    devices) is logged out; this one stays."""
+    db = request.app.state.db
+    row = _user_row(db, user["id"])
+    if not auth.verify_password(row["password_hash"], data.current_password):
+        raise HTTPException(status_code=401, detail="Fel nuvarande lösenord")
+    salt, wrapped = keys.lock_for_password(user["dek"], data.new_password)
+    password_hash = auth.hash_password(data.new_password)
+    with db.transaction():
+        db.execute("UPDATE users SET password_hash = ?, key_salt = ?, wrapped_key = ? WHERE id = ?",
+                   (password_hash, salt, wrapped, user["id"]))
+        auth.delete_user_sessions(db, user["id"], keep_token=request.cookies.get(auth.COOKIE))
+    return Response(status_code=204)
+
+
+@router.post("/auth/logout-all", status_code=204)
+def logout_all(request: Request, response: Response, user=Depends(auth.current_user)):
+    """Ends every session of the user, on all devices (e.g. after losing a phone)."""
+    auth.delete_user_sessions(request.app.state.db, user["id"])
     response.delete_cookie(auth.COOKIE)
 
 

@@ -132,6 +132,10 @@ MIGRATIONS = [
     INSERT OR IGNORE INTO shopping_added_keys (household_id, source_key)
         SELECT household_id, source_key FROM shopping_items WHERE source_key IS NOT NULL;
     """,
+    """
+    CREATE INDEX sessions_expires ON sessions (expires_at);
+    CREATE INDEX sessions_user ON sessions (user_id);
+    """,
 ]
 
 

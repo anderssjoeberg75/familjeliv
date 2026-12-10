@@ -33,8 +33,11 @@ def _digest(token: str) -> str:
 
 
 def create_session(db, user_id: int, dek: bytes) -> str:
+    """A new session. Expired ones are deleted at the same time, so the table does not grow forever."""
     token = secrets.token_urlsafe(32)
-    expires = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(days=SESSION_DAYS)
+    db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now.isoformat(),))
     db.execute("INSERT INTO sessions (token_hash, user_id, expires_at, wrapped_key) VALUES (?, ?, ?, ?)",
                (_digest(token), user_id, expires.isoformat(), crypto.wrap(crypto.key_from_token(token), dek)))
     return token
@@ -42,6 +45,12 @@ def create_session(db, user_id: int, dek: bytes) -> str:
 
 def delete_session(db, token: str) -> None:
     db.execute("DELETE FROM sessions WHERE token_hash = ?", (_digest(token),))
+
+
+def delete_user_sessions(db, user_id: int, keep_token: str | None = None) -> None:
+    """Logs the user out everywhere (except, if given, the session with keep_token)."""
+    db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+               (user_id, _digest(keep_token) if keep_token else ""))
 
 
 def authenticate(db, email: str, password: str):

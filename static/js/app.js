@@ -596,8 +596,25 @@
           <label class="field grow">E-post<input class="input" name="email" type="email" required></label>
           <label class="field grow">Lösenord<input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></label></div>
         <button class="btn">Lägg till</button>
-      </form>` : ''}</section>`;
+      </form>` : ''}
+      <h3 style="margin:24px 0 10px">Ditt konto</h3>
+      <form id="password-form">
+        <div class="row"><label class="field grow">Nuvarande lösenord<input class="input" name="current" type="password" required autocomplete="current-password"></label>
+          <label class="field grow">Nytt lösenord<input class="input" name="next" type="password" minlength="8" required autocomplete="new-password"></label></div>
+        <div class="row"><button class="btn">Byt lösenord</button><span class="grow"></span>
+          <button type="button" class="btn ghost" id="logout-all">Logga ut från alla enheter</button></div>
+      </form></section>`;
     const copy = async (text, msg) => { try { await navigator.clipboard.writeText(text); toast(msg); } catch (_) { toast(text); } };
+    view.querySelector('#password-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      await api('/api/auth/password', { method: 'POST', body: { current_password: f.current.value, new_password: f.next.value } });
+      f.reset(); toast('Lösenordet är bytt. Andra enheter har loggats ut.');
+    });
+    view.querySelector('#logout-all').addEventListener('click', async () => {
+      if (!confirm('Logga ut från alla enheter, även den här?')) return;
+      await api('/api/auth/logout-all', { method: 'POST' }); location.href = '/login';
+    });
     if (!admin) return;
     view.querySelector('#copy-code').addEventListener('click', () => copy(h.invite_code, 'Koden kopierad'));
     view.querySelector('#copy-link').addEventListener('click', () => copy(link, 'Länken kopierad'));

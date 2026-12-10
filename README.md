@@ -28,6 +28,8 @@ samma modell som HealthChat):
 - Det som *inte* krypteras: e-postadresser (behövs för att hitta kontot vid inloggning), datum,
   tider, upprepningsregler och avbockningar (behövs för att söka i kalendern), samt recept som
   medvetet delats i den gemensamma **receptbanken**.
+- **Byt lösenord** under *Hushåll → Ditt konto*; då loggas alla andra enheter ut. Där finns också
+  *Logga ut från alla enheter* (t.ex. efter en borttappad telefon). Utgångna sessioner raderas.
 - **Glömt lösenord kan inte återställas** – då går nyckeln inte att låsa upp. En administratör kan
   i stället lägga till personen igen. När en medlem tas bort raderas dennes inlåsta nyckel och
   inbjudningskoden byts, så att personen inte kan gå med igen. Bara administratörer ser koden.
