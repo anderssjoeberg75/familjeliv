@@ -37,6 +37,9 @@ class Login(BaseModel):
     password: str
 
 
+# The same answer whatever the reason, so registering does not tell which addresses have an account.
+NOT_CREATED = "Kunde inte skapa kontot. Har du redan ett konto? Logga in i stället."
+
 # Accent colours from the HealthChat palette, handed out in order to new family members.
 PALETTE = ["#3B82F6", "#F472B6", "#10B981", "#F5A524", "#A78BFA", "#38BDF8", "#22E5C7", "#FF6B6B"]
 
@@ -70,8 +73,8 @@ def _insert_user(db, household_id: int, prepared: dict, role: str = "member") ->
             (household_id, prepared["name"], prepared["email"], prepared["password_hash"],
              PALETTE[count % len(PALETTE)], role, prepared["key_salt"], prepared["wrapped_key"]),
         ).lastrowid
-    except sqlite3.IntegrityError:
-        raise HTTPException(status_code=409, detail="E-postadressen används redan")
+    except sqlite3.IntegrityError:  # the email is taken
+        raise HTTPException(status_code=409, detail=NOT_CREATED)
 
 
 def _user_row(db, user_id: int):
@@ -81,8 +84,8 @@ def _user_row(db, user_id: int):
 @router.post("/auth/register", status_code=201)
 def register(data: Register, request: Request, response: Response):
     db = request.app.state.db
-    if db.execute("SELECT 1 FROM users WHERE email = ?", (data.email.strip(),)).fetchone():
-        raise HTTPException(status_code=409, detail="E-postadressen används redan")
+    # No early "is the email taken?" check: a taken email is found by the INSERT, after the same slow
+    # Argon2 work as a new account, so neither the answer nor its timing tells that an account exists.
     if data.invite_code and data.invite_code.strip():
         # Join an existing household: the invite code unlocks the household key.
         found = keys.unlock_with_invite(db, data.invite_code)

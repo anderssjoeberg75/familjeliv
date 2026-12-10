@@ -155,3 +155,24 @@ def test_logout_all_ends_every_session(app, client):
 
 def test_logout_all_requires_login(client):
     assert client.post("/api/auth/logout-all").status_code == 401
+
+
+def test_register_existing_email_does_not_name_the_reason(client):
+    """#3: "E-postadressen används redan" avslöjade vilka adresser som har konto."""
+    register(client)
+    client.post("/api/auth/logout")
+    r = register(client)
+    assert "används" not in r.json()["detail"]
+    assert "Logga in" in r.json()["detail"]
+
+
+def test_register_existing_email_does_the_same_slow_work(client, monkeypatch):
+    """#3: ett befintligt konto svarade utan någon Argon2-beräkning, alltså märkbart snabbare."""
+    from app import auth as auth_module
+    register(client)
+    client.post("/api/auth/logout")
+    calls = []
+    original = auth_module.hash_password
+    monkeypatch.setattr(auth_module, "hash_password", lambda p: calls.append(p) or original(p))
+    register(client)
+    assert calls == ["hemligt123"]
