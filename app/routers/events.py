@@ -8,10 +8,11 @@ from app import crypto
 from app.auth import current_user
 from app.types import Text
 from app.dates import OUT_OF_RANGE, in_range, parse_date
-from app.recurrence import REPEATS, occurrences
+from app.recurrence import REPEATS, max_span, occurrences
 
 router = APIRouter(prefix="/api/events")
 TIME = r"^([01]\d|2[0-3]):[0-5]\d$"
+MAX_SPAN_DAYS = 366
 
 
 class EventIn(BaseModel):
@@ -35,6 +36,12 @@ class EventIn(BaseModel):
             raise ValueError("Slutdatum före startdatum")
         if self.end_date == self.date:
             self.end_date = None
+        span = (self.end_date - self.date).days if self.end_date else 0
+        if span > MAX_SPAN_DAYS:
+            raise ValueError("En händelse kan vara högst ett år lång")
+        limit = max_span(self.repeat)
+        if limit is not None and span > limit:
+            raise ValueError("Ett återkommande tillfälle måste sluta innan nästa börjar")
         if self.time and self.end_time and not self.end_date and self.end_time <= self.time:
             raise ValueError("Sluttiden måste vara efter starttiden")
         if self.repeat == "none":
@@ -82,8 +89,8 @@ def list_events(start: str, end: str, request: Request, user=Depends(current_use
         "SELECT * FROM events WHERE household_id = ? AND date <= ? AND "
         "(repeat != 'none' AND (repeat_until IS NULL OR repeat_until >= ?) "
         " OR repeat = 'none' AND COALESCE(end_date, date) >= ?)",
-        (user["household_id"], e.isoformat(), (s - timedelta(days=366)).isoformat(), s.isoformat())).fetchall()
-    out = []
+        (user["household_id"], e.isoformat(), (s - timedelta(days=MAX_SPAN_DAYS)).isoformat(), s.isoformat())).fetchall()
+    out, seen = [], set()
     for r in rows:
         first = date.fromisoformat(r["date"])
         span = (date.fromisoformat(r["end_date"]) - first).days if r["end_date"] else 0
@@ -91,9 +98,11 @@ def list_events(start: str, end: str, request: Request, user=Depends(current_use
         event = to_dict(r, user["dek"])
         for occ in occurrences(first, r["repeat"], s - timedelta(days=span), e, until=until,
                                skipped=_skips(db, r["id"]) if r["repeat"] != "none" else set()):
-            for i in range(span + 1):
-                day = occ + timedelta(days=i)
-                if s <= day <= e:
+            lo, hi = max(occ, s), min(occ + timedelta(days=span), e)
+            for i in range((hi - lo).days + 1):  # only the days inside the range: linear time
+                day = lo + timedelta(days=i)
+                if (r["id"], day) not in seen:  # old overlapping series: once per day
+                    seen.add((r["id"], day))
                     out.append({**event, "date": day.isoformat(), "start_date": occ.isoformat(),
                                 "series_date": r["date"], "recurring": r["repeat"] != "none"})
     out.sort(key=lambda x: (x["date"], x["time"] is not None, x["time"] or "", x["id"]))

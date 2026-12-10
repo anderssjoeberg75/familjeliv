@@ -3,6 +3,13 @@ import calendar
 from datetime import date, timedelta
 
 REPEATS = ("none", "daily", "weekly", "biweekly", "monthly", "yearly")
+MIN_GAP_DAYS = {"daily": 1, "weekly": 7, "biweekly": 14, "monthly": 28, "yearly": 365}
+
+
+def max_span(repeat: str) -> int | None:
+    """Largest allowed (end_date - date).days for a repeat, so that one occurrence ends before the
+    next begins. None for a one-off event."""
+    return None if repeat == "none" else MIN_GAP_DAYS[repeat] - 1
 
 
 def _add_months(start: date, months: int) -> date | None:
