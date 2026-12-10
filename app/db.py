@@ -116,6 +116,9 @@ MIGRATIONS = [
     ALTER TABLE sessions ADD COLUMN wrapped_key BLOB;
     ALTER TABLE recipes ADD COLUMN author_name TEXT;
     """,
+    """
+    ALTER TABLE households ADD COLUMN settings_enc TEXT;
+    """,
 ]
 
 

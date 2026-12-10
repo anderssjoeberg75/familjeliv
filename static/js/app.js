@@ -2,6 +2,7 @@
 (function () {
   const D = window.FLDates;
   const QS = window.FLQuickSort;
+  const W = window.FLWidgets;
   const view = document.getElementById('view');
   const dialog = document.getElementById('dialog');
   const now0 = new Date();
@@ -239,10 +240,14 @@
             <span class="pill wk">Vecka ${D.isoWeek(now).week}</span>
             <span class="pill count">🎉 ${esc(cel.name)} ${cel.days === 0 ? 'idag!' : `om ${cel.days} ${cel.days === 1 ? 'dag' : 'dagar'}`}</span>
           </div>
+          <div class="row hero-facts">
+            <span>🍽️ Ikväll: <b>${tonight && tonight.title ? `${esc(tonight.emoji || '')} ${esc(tonight.title)}` : 'inget planerat'}</b></span>
+            <a href="#/handla">🛒 <b>${open}</b> ${open === 1 ? 'vara' : 'varor'} på listan</a>
+          </div>
         </div>
         <div class="stats">
-          <div class="stat"><div class="label">Ikväll</div><div class="value" style="font-size:17px">${tonight && tonight.title ? `${esc(tonight.emoji || '🍽️')} ${esc(tonight.title)}` : '<span class="dim">Inget planerat</span>'}</div></div>
-          <div class="stat"><div class="label">Inköpslistan</div><div class="value">${open} <small>varor kvar</small></div></div>
+          <div class="stat weather" id="weather-card"><div class="label">Väder</div><div class="dim">Hämtar…</div></div>
+          <div class="stat power" id="power-card"><div class="label">Elpris</div><div class="dim">Hämtar…</div></div>
         </div>
       </section>
 
@@ -272,6 +277,7 @@
 
     bindMealDays(view, days);
     bindEvents(view, weekEv.events);
+    loadWidgets();
     view.querySelector('#add-ev').addEventListener('click', () => eventDialog());
 
     const quick = view.querySelector('#quick');
@@ -291,6 +297,41 @@
     };
     view.querySelector('#sort-btn').addEventListener('click', doSort);
     quick.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) doSort(); });
+  }
+
+  const SETUP_HINT = () => state.me.role === 'admin'
+    ? '<a href="#/hushall" class="dim">Välj ort under Hushåll →</a>'
+    : '<span class="dim">En administratör väljer ort under Hushåll</span>';
+
+  async function widget(path) {
+    const res = await fetch(path);
+    const data = await res.json().catch(() => ({}));
+    return res.ok ? data : { error: typeof data.detail === 'string' ? data.detail : 'Kunde inte hämtas just nu' };
+  }
+
+  async function loadWidgets() {
+    const [w, e] = await Promise.all([widget('/api/widgets/weather'), widget('/api/widgets/electricity')]);
+    const wc = document.getElementById('weather-card');
+    const pc = document.getElementById('power-card');
+    if (!wc || !pc) return; // the user has navigated away
+    if (w.error) wc.innerHTML = `<div class="label">Väder</div><div class="dim">${esc(w.error)}</div>`;
+    else if (!w.configured) wc.innerHTML = `<div class="label">Väder</div>${SETUP_HINT()}`;
+    else {
+      wc.innerHTML = `<div class="wx-now"><span class="wx-icon" aria-hidden="true">${esc(w.icon)}</span>
+          <div><div class="wx-temp">${esc(W.formatTemp(w.temp))}</div>
+          <div class="wx-desc">${esc(w.text)} · känns som ${esc(W.formatTemp(w.feels_like))}</div>
+          <div class="wx-desc dim">${esc(w.location)} · ${esc(String(w.wind).replace('.', ','))} m/s</div></div></div>
+        <div class="wx-days">${w.days.map((d) => `<div><span class="dim">${esc(W.shortDay(d.date))}</span>
+          <span title="${esc(d.text)}">${esc(d.icon)}</span><b>${esc(W.formatTemp(d.max))}</b><span class="dim">${esc(W.formatTemp(d.min))}</span></div>`).join('')}</div>`;
+    }
+    if (e.error) pc.innerHTML = `<div class="label">Elpris</div><div class="dim">${esc(e.error)}</div>`;
+    else if (!e.configured) pc.innerHTML = `<div class="label">Elpris</div>${SETUP_HINT()}`;
+    else {
+      const level = W.priceLevel(e.now, e.min, e.max);
+      pc.innerHTML = `<div class="label">⚡ Elpris nu · ${esc(e.area)}</div>
+        <div class="value price-${level}">${e.now ?? '–'} <small>öre/kWh inkl. moms</small></div>
+        <div class="wx-desc dim">Idag ${e.min}–${e.max} öre · billigast kvar kl ${esc(e.cheapest_hour)} (${e.cheapest} öre)</div>`;
+    }
   }
 
   async function calendar() {
@@ -535,6 +576,14 @@
         <div class="row"><button class="btn ghost small" id="copy-code">Kopiera kod</button><button class="btn ghost small" id="copy-link">Kopiera länk</button>
           ${admin ? '<button class="btn danger small" id="renew">Ny kod</button>' : ''}</div>
       </div>
+      <h3 style="margin:24px 0 6px">Väder och elpris</h3>
+      ${admin ? `<form class="row" id="settings-form">
+          <label class="field grow">Ort<input class="input" name="city" value="${esc(h.settings.city || '')}" placeholder="t.ex. Linköping" autocomplete="address-level2"></label>
+          <label class="field">Elområde<select class="input" name="price_area">${['SE1', 'SE2', 'SE3', 'SE4'].map((a) =>
+            `<option ${a === h.settings.price_area ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+          <button class="btn" style="margin-top:8px">Spara</button></form>
+        <p class="dim" style="font-size:13px;margin:0">Orten används för vädret och föreslår elområde (SE1 norra – SE4 södra Sverige). Den sparas krypterad.</p>`
+        : `<p class="dim">${h.settings.city ? `${esc(h.settings.city)} · elområde ${esc(h.settings.price_area)}` : 'Ingen ort vald än.'}</p>`}
       <h3 style="margin:24px 0 6px">Medlemmar</h3>
       <ul class="list">${h.members.map((u) => `<li><span class="avatar" style="background:${esc(u.color)}">${esc(initials(u.name))}</span>
         <span class="grow"><b>${esc(u.name)}</b>${u.id === state.me.id ? ' <span class="dim">(du)</span>' : ''}<br><span class="src">${esc(u.email)}</span></span>
@@ -552,6 +601,14 @@
     view.querySelector('#copy-code').addEventListener('click', () => copy(h.invite_code, 'Koden kopierad'));
     view.querySelector('#copy-link').addEventListener('click', () => copy(link, 'Länken kopierad'));
     if (!admin) return;
+    view.querySelector('#settings-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const city = e.target.city.value.trim();
+      const body = { price_area: e.target.price_area.value };
+      if (city && city !== h.settings.city) { body.city = city; delete body.price_area; }
+      const r = await api('/api/household/settings', { method: 'PUT', body });
+      toast(`${r.city || 'Sparat'} · elområde ${r.price_area}`); render();
+    });
     view.querySelector('#rename').addEventListener('click', () => openDialog(`<h2>Byt namn på hushållet</h2><form>
       <label class="field">Namn<input class="input" name="name" required value="${esc(h.name)}"></label>
       <div class="row"><span class="grow"></span><button type="button" class="btn ghost" data-close>Avbryt</button><button class="btn">Spara</button></div></form>`,

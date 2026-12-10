@@ -267,6 +267,19 @@ dialog { max-height: 90vh; overflow-y: auto; }
 .invite .code { font-size: 26px; letter-spacing: 0.12em; color: var(--frame-accent); margin-top: 4px; }
 .auth-tabs { display: flex; width: 100%; margin: 4px 0 18px; }
 .auth-tabs button { flex: 1; white-space: nowrap; padding: 6px 8px; }
+.hero-facts { margin-top: 14px; gap: 18px; color: var(--text-muted); font-size: 14px; }
+.hero-facts a { color: var(--text-muted); text-decoration: none; }
+.hero-facts a:hover { color: var(--text-main); }
+.hero .stats { min-width: 320px; }
+.wx-now { display: flex; gap: 14px; align-items: center; }
+.wx-icon { font-size: 40px; line-height: 1; }
+.wx-temp { font-size: 34px; font-weight: 750; line-height: 1; }
+.wx-desc { font-size: 13px; color: var(--text-muted); margin-top: 3px; }
+.wx-days { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-color); }
+.wx-days > div { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 13px; }
+.price-low { color: #6EE7B7; }
+.price-mid { color: var(--text-main); }
+.price-high { color: #FFB547; }
 .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
 .empty-state { text-align: center; padding: 30px 10px; color: var(--text-dim); }
 
@@ -307,7 +320,7 @@ dialog h2 { margin-top: 0; }
   .nav .count { display: none; }
   main { padding: 16px 16px 100px; }
   .hero { padding: 24px 20px; }
-  .hero .stats { margin-left: 0; width: 100%; }
+  .hero .stats { margin-left: 0; width: 100%; min-width: 0; }
   .week { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .card-head { flex-wrap: wrap; }
   .mcell { min-height: 64px; padding: 4px; border-radius: 10px; }

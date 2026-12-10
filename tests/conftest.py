@@ -29,3 +29,17 @@ def user(client):
     })
     assert r.status_code == 201, r.text
     return r.json()
+
+
+@pytest.fixture(autouse=True)
+def no_network(request, monkeypatch):
+    """Tests never call real APIs; a test that needs one patches app.external.get_json.
+    tests/test_external.py tests get_json itself, against a mocked httpx transport."""
+    from app import external
+
+    if request.module.__name__.endswith("test_external"):
+        return
+
+    def blocked(url, params=None):
+        raise AssertionError(f"Nätverksanrop i test: {url}")
+    monkeypatch.setattr(external, "get_json", blocked)

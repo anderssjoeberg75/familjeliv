@@ -36,7 +36,13 @@ samma modell som HealthChat):
 ## Funktioner
 
 - **Översikt** – dagens datum, veckonummer, nedräkning till nästa högtid, ikvällens middag,
-  dagens händelser, veckans middagar och kommande veckan.
+  **väder** (nu + tre dagar) och **elpris** (nu, dagens spann och billigaste timme kvar), dagens
+  händelser, veckans middagar och kommande veckan.
+- **Väder och elpris** – en administratör väljer ort och elområde (SE1–SE4) under *Hushåll*; orten
+  sparas krypterad. Väder från [Open-Meteo](https://open-meteo.com) (samma källa som HealthChat),
+  elpris från [elprisetjustnu.se](https://www.elprisetjustnu.se) (spotpris inkl. 25 % moms, utan
+  nätavgift och påslag). Båda är gratis utan API-nyckel; svaren cachas 15 resp. 30 minuter.
+  Servern behöver nå `api.open-meteo.com`, `geocoding-api.open-meteo.com` och `www.elprisetjustnu.se`.
 - **Skriv vad som helst – jag sorterar det** – fritext delas upp i förslag som du bekräftar:
   - `Glögg och pepparkakor till jul` → två varor på inköpslistan
   - `middag fredag: tacos` → middag på fredag
@@ -84,4 +90,4 @@ Projektet skrivs test-först – se [document/TDD.md](document/TDD.md) och [CLAU
 ## Teknik
 
 FastAPI · SQLite (stdlib `sqlite3`, migreringar i `app/db.py`) · Argon2id-hashade lösenord ·
-AES-256-GCM-krypterad hushållsdata · serversessioner i httpOnly-cookie · ramverksfri HTML/CSS/JS.
+AES-256-GCM-krypterad hushållsdata · httpx för väder/elpris · serversessioner i httpOnly-cookie · ramverksfri HTML/CSS/JS.
