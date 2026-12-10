@@ -21,13 +21,21 @@ class NewMember(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
+class ColorIn(BaseModel):
+    color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+# Accent colours from the HealthChat palette, handed out in order to new family members.
+PALETTE = ["#3B82F6", "#F472B6", "#10B981", "#F5A524", "#A78BFA", "#38BDF8", "#22E5C7", "#FF6B6B"]
+
+
 class Login(BaseModel):
     email: str
     password: str
 
 
 def _public(row) -> dict:
-    return {k: row[k] for k in ("id", "household_id", "name", "email")}
+    return {k: row[k] for k in ("id", "household_id", "name", "email", "color")}
 
 
 def _start_session(request: Request, response: Response, user_id: int) -> None:
@@ -38,10 +46,12 @@ def _start_session(request: Request, response: Response, user_id: int) -> None:
 
 
 def _insert_user(db, household_id: int, data) -> int:
+    count = db.execute("SELECT COUNT(*) FROM users WHERE household_id = ?", (household_id,)).fetchone()[0]
     try:
         return db.execute(
-            "INSERT INTO users (household_id, name, email, password_hash) VALUES (?, ?, ?, ?)",
-            (household_id, data.name.strip(), data.email.strip(), auth.hash_password(data.password)),
+            "INSERT INTO users (household_id, name, email, password_hash, color) VALUES (?, ?, ?, ?, ?)",
+            (household_id, data.name.strip(), data.email.strip(), auth.hash_password(data.password),
+             PALETTE[count % len(PALETTE)]),
         ).lastrowid
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="E-postadressen används redan")
@@ -93,3 +103,10 @@ def add_member(data: NewMember, request: Request, user=Depends(auth.current_user
     db = request.app.state.db
     user_id = _insert_user(db, user["household_id"], data)
     return {"user": _public(db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())}
+
+
+@router.patch("/users/me")
+def update_me(data: ColorIn, request: Request, user=Depends(auth.current_user)):
+    db = request.app.state.db
+    db.execute("UPDATE users SET color = ? WHERE id = ?", (data.color.upper(), user["id"]))
+    return {"user": _public(db.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone())}

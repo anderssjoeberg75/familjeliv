@@ -77,6 +77,19 @@ MIGRATIONS = [
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     """,
+    """
+    ALTER TABLE events ADD COLUMN end_date TEXT;
+    ALTER TABLE events ADD COLUMN end_time TEXT;
+    ALTER TABLE events ADD COLUMN place TEXT NOT NULL DEFAULT '';
+    ALTER TABLE events ADD COLUMN repeat TEXT NOT NULL DEFAULT 'none';
+    ALTER TABLE events ADD COLUMN repeat_until TEXT;
+    CREATE TABLE event_skips (
+        event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        PRIMARY KEY (event_id, date)
+    );
+    ALTER TABLE users ADD COLUMN color TEXT NOT NULL DEFAULT '#3B82F6';
+    """,
 ]
 
 

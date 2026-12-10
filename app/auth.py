@@ -55,7 +55,7 @@ def current_user(request: Request) -> dict:
     db = request.app.state.db
     if token:
         row = db.execute(
-            "SELECT u.id, u.household_id, u.name, u.email FROM sessions s "
+            "SELECT u.id, u.household_id, u.name, u.email, u.color FROM sessions s "
             "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
             (_digest(token), datetime.now(timezone.utc).isoformat()),
         ).fetchone()

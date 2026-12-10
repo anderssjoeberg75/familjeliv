@@ -1,64 +1,136 @@
+"""The family calendar: single, multi-day and repeating events, with skipped occurrences."""
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.auth import current_user
 from app.dates import parse_date
+from app.recurrence import REPEATS, occurrences
 
 router = APIRouter(prefix="/api/events")
+TIME = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
 class EventIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    date: str
-    time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    date: date
+    time: str | None = Field(default=None, pattern=TIME)
+    end_date: date | None = None
+    end_time: str | None = Field(default=None, pattern=TIME)
+    place: str = Field(default="", max_length=200)
     who: str = Field(default="", max_length=80)
+    repeat: str = "none"
+    repeat_until: date | None = None
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.repeat not in REPEATS:
+            raise ValueError("Okänd upprepning")
+        if self.end_date and self.end_date < self.date:
+            raise ValueError("Slutdatum före startdatum")
+        if self.end_date == self.date:
+            self.end_date = None
+        if self.time and self.end_time and not self.end_date and self.end_time <= self.time:
+            raise ValueError("Sluttiden måste vara efter starttiden")
+        if self.repeat == "none":
+            self.repeat_until = None
+        elif self.repeat_until and self.repeat_until < self.date:
+            raise ValueError("Upprepningen kan inte sluta före första tillfället")
+        return self
+
+
+class SkipIn(BaseModel):
+    date: date
+
+
+def _row(db, eid: int, household_id: int):
+    row = db.execute("SELECT * FROM events WHERE id = ? AND household_id = ?", (eid, household_id)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Händelsen finns inte")
+    return row
 
 
 def to_dict(row) -> dict:
     d = dict(row)
     d.pop("household_id", None)
+    d.pop("created_at", None)
     return d
 
 
-def _owned(db, eid: int, household_id: int):
-    if not db.execute("SELECT 1 FROM events WHERE id = ? AND household_id = ?",
-                      (eid, household_id)).fetchone():
-        raise HTTPException(status_code=404, detail="Händelsen finns inte")
+def _skips(db, eid: int) -> set[date]:
+    return {date.fromisoformat(r["date"]) for r in db.execute(
+        "SELECT date FROM event_skips WHERE event_id = ?", (eid,))}
 
 
 @router.get("")
 def list_events(start: str, end: str, request: Request, user=Depends(current_user)):
     s, e = parse_date(start), parse_date(end)
-    rows = request.app.state.db.execute(
-        "SELECT * FROM events WHERE household_id = ? AND date BETWEEN ? AND ? "
-        "ORDER BY date, time IS NOT NULL, time, id",
-        (user["household_id"], s.isoformat(), e.isoformat())).fetchall()
-    return {"events": [to_dict(r) for r in rows]}
+    if (e - s).days > 400:
+        raise HTTPException(status_code=422, detail="För långt intervall")
+    db = request.app.state.db
+    rows = db.execute(
+        "SELECT * FROM events WHERE household_id = ? AND date <= ? AND "
+        "(repeat != 'none' AND (repeat_until IS NULL OR repeat_until >= ?) "
+        " OR repeat = 'none' AND COALESCE(end_date, date) >= ?)",
+        (user["household_id"], e.isoformat(), (s - timedelta(days=366)).isoformat(), s.isoformat())).fetchall()
+    out = []
+    for r in rows:
+        first = date.fromisoformat(r["date"])
+        span = (date.fromisoformat(r["end_date"]) - first).days if r["end_date"] else 0
+        until = date.fromisoformat(r["repeat_until"]) if r["repeat_until"] else None
+        for occ in occurrences(first, r["repeat"], s - timedelta(days=span), e, until=until,
+                               skipped=_skips(db, r["id"]) if r["repeat"] != "none" else set()):
+            for i in range(span + 1):
+                day = occ + timedelta(days=i)
+                if s <= day <= e:
+                    out.append({**to_dict(r), "date": day.isoformat(), "start_date": occ.isoformat(),
+                                "series_date": r["date"], "recurring": r["repeat"] != "none"})
+    out.sort(key=lambda x: (x["date"], x["time"] is not None, x["time"] or "", x["id"]))
+    return {"events": out}
+
+
+def _values(data: EventIn):
+    return (data.title.strip(), data.date.isoformat(), data.time,
+            data.end_date.isoformat() if data.end_date else None, data.end_time, data.place.strip(),
+            data.who.strip(), data.repeat, data.repeat_until.isoformat() if data.repeat_until else None)
 
 
 @router.post("", status_code=201)
 def create_event(data: EventIn, request: Request, user=Depends(current_user)):
-    d = parse_date(data.date)
     db = request.app.state.db
     eid = db.execute(
-        "INSERT INTO events (household_id, title, date, time, who) VALUES (?, ?, ?, ?, ?)",
-        (user["household_id"], data.title.strip(), d.isoformat(), data.time, data.who.strip())).lastrowid
-    return to_dict(db.execute("SELECT * FROM events WHERE id = ?", (eid,)).fetchone())
+        "INSERT INTO events (title, date, time, end_date, end_time, place, who, repeat, repeat_until, "
+        "household_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (*_values(data), user["household_id"])).lastrowid
+    return to_dict(_row(db, eid, user["household_id"]))
 
 
 @router.put("/{eid}")
 def update_event(eid: int, data: EventIn, request: Request, user=Depends(current_user)):
-    d = parse_date(data.date)
     db = request.app.state.db
-    _owned(db, eid, user["household_id"])
-    db.execute("UPDATE events SET title = ?, date = ?, time = ?, who = ? WHERE id = ?",
-               (data.title.strip(), d.isoformat(), data.time, data.who.strip(), eid))
-    return to_dict(db.execute("SELECT * FROM events WHERE id = ?", (eid,)).fetchone())
+    _row(db, eid, user["household_id"])
+    db.execute("UPDATE events SET title = ?, date = ?, time = ?, end_date = ?, end_time = ?, place = ?, "
+               "who = ?, repeat = ?, repeat_until = ? WHERE id = ?", (*_values(data), eid))
+    return to_dict(_row(db, eid, user["household_id"]))
+
+
+@router.post("/{eid}/skip", status_code=204)
+def skip_occurrence(eid: int, data: SkipIn, request: Request, user=Depends(current_user)):
+    """Remove one occurrence of a repeating event ("not this Thursday")."""
+    db = request.app.state.db
+    r = _row(db, eid, user["household_id"])
+    until = date.fromisoformat(r["repeat_until"]) if r["repeat_until"] else None
+    if r["repeat"] == "none" or not occurrences(date.fromisoformat(r["date"]), r["repeat"], data.date,
+                                                data.date, until=until):
+        raise HTTPException(status_code=422, detail="Händelsen inträffar inte det datumet")
+    db.execute("INSERT OR IGNORE INTO event_skips (event_id, date) VALUES (?, ?)", (eid, data.date.isoformat()))
+    return Response(status_code=204)
 
 
 @router.delete("/{eid}", status_code=204)
 def delete_event(eid: int, request: Request, user=Depends(current_user)):
     db = request.app.state.db
-    _owned(db, eid, user["household_id"])
+    _row(db, eid, user["household_id"])
     db.execute("DELETE FROM events WHERE id = ?", (eid,))
     return Response(status_code=204)
