@@ -18,7 +18,11 @@ blå→violett gradient).
 - **Kalender** – månads- och veckovy, återkommande händelser (dag/vecka/varannan vecka/månad/år),
   "ta bort bara detta tillfälle", flerdagarshändelser, sluttid, plats och färg per familjemedlem.
 - **Middagar & recept** – planera veckan, egna recept, recepttips (egna rätter ni inte ätit på tre
-  veckor först, sedan klassiska svenska vardagsrätter) och "lägg veckans ingredienser på listan".
+  veckor först, sedan recept från receptbanken) och "lägg veckans ingredienser på listan".
+- **Receptbank** – en gemensam receptdatabas som alla användare, i alla hushåll, kan söka i
+  (namn, ingrediens, tagg). Bocka i *Dela i receptbanken* på ett recept för att dela det; bara ert
+  hushåll kan ändra eller ta bort det. Andra sparar en egen kopia (som de fritt kan ändra) och kan
+  planera den direkt till en middag. Banken startar med 15 klassiska svenska vardagsrätter.
 - **Handla** – inköpslista grupperad efter butiksavdelning, mängd tolkas (`2 kg potatis`), avbockning.
 - **Anteckningar, Projekt & idéer, Meddelanden, Användare** (lägg till familjemedlemmar).
 

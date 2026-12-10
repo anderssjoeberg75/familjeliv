@@ -121,11 +121,7 @@
     });
     dialog.querySelectorAll('[data-tip]').forEach((b) => b.addEventListener('click', async () => {
       const s = suggestions[Number(b.dataset.tip)];
-      let id = s.id;
-      if (!id) {
-        const { name, emoji, ingredients, instructions, tags } = s;
-        id = (await api('/api/recipes', { method: 'POST', body: { name, emoji, ingredients, instructions, tags } })).id;
-      }
+      const id = s.source === 'tips' ? (await api(`/api/recipebank/${s.id}/save`, { method: 'POST' })).id : s.id;
       await api(`/api/meals/${day.date}`, { method: 'PUT', body: { recipe_id: id } });
       dialog.close(); toast(`${s.name} planerad`); render();
     }));
@@ -361,11 +357,13 @@
         <label class="field">Ingredienser (en per rad)<textarea class="input" name="ingredients" rows="5">${esc((r.ingredients || []).join('\n'))}</textarea></label>
         <label class="field">Gör så här<textarea class="input" name="instructions" rows="4">${esc(r.instructions || '')}</textarea></label>
         <label class="field">Taggar (kommaseparerade)<input class="input" name="tags" value="${esc((r.tags || []).join(', '))}"></label>
+        <label class="check"><input type="checkbox" name="shared" ${r.shared ? 'checked' : ''}> 📚 Dela i receptbanken så att alla användare kan hitta och spara receptet</label>
         <div class="row">${r.id ? '<button type="button" class="btn danger" id="del-r">Ta bort</button>' : ''}<span class="grow"></span>
           <button type="button" class="btn ghost" data-close>Avbryt</button><button class="btn">Spara</button></div>
       </form>`, async (fd) => {
       const body = { name: fd.get('name'), emoji: fd.get('emoji'), ingredients: lines(fd.get('ingredients')),
-        instructions: fd.get('instructions'), tags: fd.get('tags').split(',').map((t) => t.trim()).filter(Boolean) };
+        instructions: fd.get('instructions'), tags: fd.get('tags').split(',').map((t) => t.trim()).filter(Boolean),
+        shared: fd.get('shared') === 'on' };
       await api(r.id ? `/api/recipes/${r.id}` : '/api/recipes', { method: r.id ? 'PUT' : 'POST', body });
     });
     const del = dialog.querySelector('#del-r');
@@ -373,17 +371,14 @@
   }
 
   const recipeCard = (r, i, kind) => `<div class="recipe"><span class="emoji">${esc(r.emoji || '🍽️')}</span><h3>${esc(r.name)}</h3>
-    <div class="tags">${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+    <div class="tags">${r.shared ? '<span class="tag shared">📚 Delat</span>' : ''}${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
     <p class="dim" style="font-size:13px;margin:0">${esc(r.ingredients.slice(0, 4).join(', '))}${r.ingredients.length > 4 ? '…' : ''}</p>
-    <div class="row" style="margin-top:auto">${kind === 'tip'
-      ? `<button class="btn small" data-save-tip="${i}">＋ Spara recept</button>`
-      : `<button class="btn ghost small" data-edit="${i}">Visa / ändra</button>`}</div></div>`;
+    <div class="row" style="margin-top:auto"><button class="btn ghost small" data-edit="${i}">Visa / ändra</button></div></div>`;
 
   async function meals() {
-    const [{ days }, { recipes }, { suggestions }] = await Promise.all([
-      api(`/api/meals?week=${state.week}`), api('/api/recipes'), api('/api/recipes/suggestions?count=8'),
+    const [{ days }, { recipes }] = await Promise.all([
+      api(`/api/meals?week=${state.week}`), api('/api/recipes'),
     ]);
-    const tips = suggestions.filter((s) => s.source === 'tips');
     view.innerHTML = `
       <section class="glass card">
         <div class="card-head"><span>🍽️</span><h2>Veckans middagar</h2><span class="badge">v. ${state.week.split('-W')[1]}</span><span class="spacer"></span>
@@ -396,25 +391,66 @@
         <div class="card-head"><span>📖</span><h2>Våra recept</h2><span class="badge">${recipes.length}</span><span class="spacer"></span>
           <button class="btn small" id="new-r">＋ Nytt recept</button></div>
         ${recipes.length ? `<div class="grid2">${recipes.map((r, i) => recipeCard(r, i, 'own')).join('')}</div>`
-          : '<p class="empty-state">Inga egna recept än. Spara ett tips nedan eller skapa ett nytt.</p>'}
+          : '<p class="empty-state">Inga egna recept än. Hämta några från <a href="#/receptbank">receptbanken</a> eller skapa ett nytt.</p>'}
       </section>
-      <section class="glass card">
-        <div class="card-head"><span>💡</span><h2>Recepttips</h2><span class="dim" style="font-size:13px">Klassiska vardagsrätter att låta sig inspireras av</span></div>
-        <div class="grid2">${tips.map((r, i) => recipeCard(r, i, 'tip')).join('')}</div>
-      </section>`;
+      <a class="glass card bank-cta" href="#/receptbank"><span style="font-size:28px">📚</span>
+        <span class="grow"><b>Receptbanken</b><br><span class="dim">Recept som alla användare delat – sök, inspireras och spara till era recept.</span></span><span>→</span></a>`;
     bindWeekNav(); bindMealDays(view, days);
     view.querySelector('#new-r').addEventListener('click', () => recipeDialog());
     view.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => recipeDialog(recipes[Number(b.dataset.edit)])));
-    view.querySelectorAll('[data-save-tip]').forEach((b) => b.addEventListener('click', async () => {
-      const { name, emoji, ingredients, instructions, tags } = tips[Number(b.dataset.saveTip)];
-      await api('/api/recipes', { method: 'POST', body: { name, emoji, ingredients, instructions, tags } });
-      toast(`${name} sparat`); render();
-    }));
     view.querySelector('#to-shop').addEventListener('click', async () => {
       const { added } = await api(`/api/shopping/from-meals?week=${state.week}`, { method: 'POST' });
       toast(added ? `${added} ingredienser lades till` : 'Inget nytt att lägga till (bara recept-kopplade middagar räknas)');
       refreshCounts();
     });
+  }
+
+  function bankRecipeDialog(r) {
+    openDialog(`<div class="row"><span style="font-size:40px">${esc(r.emoji || '🍽️')}</span>
+        <div class="grow"><h2 style="margin:0">${esc(r.name)}</h2><span class="dim">Delat av ${esc(r.author)}</span></div></div>
+      <div class="tags" style="margin:12px 0">${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+      <h3>Ingredienser</h3><ul class="ingredients">${r.ingredients.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      ${r.instructions ? `<h3>Gör så här</h3><p class="instructions">${esc(r.instructions)}</p>` : ''}
+      <form><div class="row"><label class="field grow">Planera till middag (valfritt)<input class="input" type="date" name="date"></label></div>
+        <div class="row"><span class="grow"></span><button type="button" class="btn ghost" data-close>Stäng</button>
+        <button class="btn">${r.mine ? 'Planera' : r.saved ? 'Planera (redan sparat)' : '＋ Spara till våra recept'}</button></div></form>`,
+    async (fd) => {
+      const copy = await api(`/api/recipebank/${r.id}/save`, { method: 'POST' });
+      if (fd.get('date')) await api(`/api/meals/${fd.get('date')}`, { method: 'PUT', body: { recipe_id: copy.id } });
+      toast(fd.get('date') ? `${r.name} planerad` : `${r.name} sparat i era recept`);
+    });
+  }
+
+  async function recipeBank() {
+    const params = new URLSearchParams();
+    if (state.bankQ) params.set('q', state.bankQ);
+    if (state.bankTag) params.set('tag', state.bankTag);
+    const [{ recipes }, all] = await Promise.all([api(`/api/recipebank?${params}`), api('/api/recipebank')]);
+    const tags = [...new Set(all.recipes.flatMap((r) => r.tags))].sort((a, b) => a.localeCompare(b, 'sv'));
+    view.innerHTML = `<section class="glass card">
+      <div class="card-head"><span>📚</span><h2>Receptbanken</h2><span class="badge">${all.recipes.length} recept</span><span class="spacer"></span>
+        <button class="btn small" id="share-new">＋ Dela ett recept</button></div>
+      <p class="dim" style="margin-top:-6px">Recept som alla användare kan se. Spara en kopia till era egna recept – den kan ni sedan ändra fritt.</p>
+      <form class="row" id="bank-search" style="margin-bottom:12px"><input class="input grow" name="q" value="${esc(state.bankQ || '')}" placeholder="Sök på rätt, ingrediens eller tagg…" autocomplete="off"><button class="btn ghost">Sök</button></form>
+      <div class="tags" style="margin-bottom:18px"><button class="chip-btn ${state.bankTag ? '' : 'on'}" data-tag="">Alla</button>${tags.map((t) => `<button class="chip-btn ${t === state.bankTag ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+      ${recipes.length ? `<div class="grid2">${recipes.map((r, i) => `<div class="recipe">
+          <div class="row"><span class="emoji">${esc(r.emoji || '🍽️')}</span><span class="grow"></span>
+            ${r.mine ? '<span class="tag shared">Ert recept</span>' : r.saved ? '<span class="tag saved">✓ Sparat</span>' : ''}</div>
+          <h3>${esc(r.name)}</h3><span class="src">av ${esc(r.author)}</span>
+          <div class="tags">${r.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+          <p class="dim" style="font-size:13px;margin:0">${esc(r.ingredients.slice(0, 4).join(', '))}${r.ingredients.length > 4 ? '…' : ''}</p>
+          <div class="row" style="margin-top:auto"><button class="btn ghost small" data-open="${i}">Visa recept</button>
+            ${!r.mine && !r.saved ? `<button class="btn small" data-save="${i}">＋ Spara</button>` : ''}</div></div>`).join('')}</div>`
+        : '<p class="empty-state">Inga recept matchar sökningen.</p>'}
+    </section>`;
+    view.querySelector('#bank-search').addEventListener('submit', (e) => { e.preventDefault(); state.bankQ = e.target.q.value.trim(); render(); });
+    view.querySelectorAll('[data-tag]').forEach((b) => b.addEventListener('click', () => { state.bankTag = b.dataset.tag; render(); }));
+    view.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => bankRecipeDialog(recipes[Number(b.dataset.open)])));
+    view.querySelectorAll('[data-save]').forEach((b) => b.addEventListener('click', async () => {
+      const r = recipes[Number(b.dataset.save)];
+      await api(`/api/recipebank/${r.id}/save`, { method: 'POST' }); toast(`${r.name} sparat i era recept`); render();
+    }));
+    view.querySelector('#share-new').addEventListener('click', () => recipeDialog({ shared: true }));
   }
 
   async function shopping() {
@@ -510,6 +546,7 @@
     '': ['overview', overview],
     kalender: ['calendar', calendar],
     middagar: ['meals', meals],
+    receptbank: ['bank', recipeBank],
     handla: ['shopping', shopping],
     anteckningar: ['notes', () => notesView('note', 'Anteckningar', '📝', 'Skriv en anteckning…')],
     ideer: ['ideas', () => notesView('idea', 'Projekt & idéer', '💡', 'Hylla i garaget, måla staketet…')],

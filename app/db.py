@@ -90,6 +90,14 @@ MIGRATIONS = [
     );
     ALTER TABLE users ADD COLUMN color TEXT NOT NULL DEFAULT '#3B82F6';
     """,
+    """
+    ALTER TABLE households ADD COLUMN system INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE recipes ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE recipes ADD COLUMN author_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE recipes ADD COLUMN source_id INTEGER REFERENCES recipes(id) ON DELETE SET NULL;
+    CREATE INDEX recipes_shared ON recipes (shared);
+    CREATE INDEX recipes_source ON recipes (household_id, source_id);
+    """,
 ]
 
 
@@ -134,6 +142,7 @@ def connect(path: str) -> Database:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     migrate(conn)
+    seed_recipe_bank(conn)
     return Database(conn)
 
 
@@ -141,3 +150,22 @@ def migrate(conn: sqlite3.Connection) -> None:
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     for i, sql in enumerate(MIGRATIONS[version:], start=version + 1):
         conn.executescript("BEGIN;" + sql + f"PRAGMA user_version = {i}; COMMIT;")
+
+
+def seed_recipe_bank(conn: sqlite3.Connection) -> None:
+    """The shared recipe bank starts with the built-in classics. They belong to a system household
+    that no user is a member of, so nobody can change them; everyone can save a copy."""
+    import json
+    from app.catalog import CATALOG
+
+    if conn.execute("SELECT 1 FROM households WHERE system = 1").fetchone():
+        return
+    conn.execute("BEGIN")
+    hid = conn.execute("INSERT INTO households (name, system) VALUES ('Familjeliv', 1)").lastrowid
+    for r in CATALOG:
+        conn.execute(
+            "INSERT INTO recipes (household_id, name, emoji, ingredients, instructions, tags, shared) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1)",
+            (hid, r["name"], r["emoji"], json.dumps(r["ingredients"], ensure_ascii=False),
+             r["instructions"], json.dumps(r["tags"], ensure_ascii=False)))
+    conn.execute("COMMIT")

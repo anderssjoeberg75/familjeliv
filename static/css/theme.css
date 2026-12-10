@@ -244,6 +244,21 @@ main { padding: 16px 28px 60px; max-width: 1280px; width: 100%; }
 .recipe h3 { margin: 0; font-size: 16px; }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(139, 124, 255, 0.16); color: #C4B5FD; }
+.tag.shared { background: rgba(34, 229, 199, 0.16); color: #7FF3E0; }
+.tag.saved { background: rgba(16, 185, 129, 0.18); color: #6EE7B7; }
+.chip-btn {
+  border: 1px solid var(--border-color); background: var(--ath-glass-inner); color: var(--text-muted);
+  border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; transition: background var(--t);
+}
+.chip-btn:hover { background: var(--bg-card-hover); color: var(--text-main); }
+.chip-btn.on { background: var(--ath-grad); color: #fff; border-color: transparent; }
+label.check { display: flex; gap: 10px; align-items: center; margin: 4px 0 16px; font-size: 14px; color: var(--text-muted); cursor: pointer; }
+label.check input { width: 18px; height: 18px; accent-color: var(--frame-accent); }
+.bank-cta { display: flex; align-items: center; gap: 16px; text-decoration: none; color: var(--text-main); }
+.bank-cta:hover { background: var(--bg-card-hover); }
+.ingredients { padding-left: 20px; color: var(--text-muted); line-height: 1.7; }
+.instructions { color: var(--text-muted); line-height: 1.6; white-space: pre-line; }
+dialog { max-height: 90vh; overflow-y: auto; }
 .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
 .empty-state { text-align: center; padding: 30px 10px; color: var(--text-dim); }
 

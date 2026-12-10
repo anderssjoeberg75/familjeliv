@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field
 from datetime import date, timedelta
 
 from app.auth import current_user
-from app.catalog import CATALOG
 
 router = APIRouter(prefix="/api/recipes")
 
@@ -17,13 +16,16 @@ class RecipeIn(BaseModel):
     ingredients: list[str] = Field(default_factory=list, max_length=100)
     instructions: str = Field(default="", max_length=10000)
     tags: list[str] = Field(default_factory=list, max_length=20)
+    shared: bool = False
 
 
 def to_dict(row) -> dict:
     d = dict(row)
     d["ingredients"] = json.loads(d["ingredients"])
     d["tags"] = json.loads(d["tags"])
-    d.pop("household_id", None)
+    d["shared"] = bool(d.get("shared"))
+    for k in ("household_id", "author_id", "created_at"):
+        d.pop(k, None)
     return d
 
 
@@ -55,7 +57,7 @@ def list_recipes(request: Request, q: str = "", user=Depends(current_user)):
 @router.get("/suggestions")
 def suggestions(request: Request, count: int = 5, tag: str = "", user=Depends(current_user)):
     """Dinner tips: the household's own recipes that have not been planned in the last three weeks
-    (longest since last time first), then dishes from the built-in catalog."""
+    (longest since last time first), then recipes from the shared recipe bank."""
     db = request.app.state.db
     since = (date.today() - timedelta(days=21)).isoformat()
     rows = db.execute(
@@ -72,7 +74,10 @@ def suggestions(request: Request, count: int = 5, tag: str = "", user=Depends(cu
         own.append({**d, "source": "egna"})
     all_names = {r["name"].lower() for r in db.execute(
         "SELECT name FROM recipes WHERE household_id = ?", (user["household_id"],))}
-    tips = [{**c, "id": None, "source": "tips"} for c in CATALOG if c["name"].lower() not in all_names]
+    bank = db.execute("SELECT r.* FROM recipes r JOIN households h ON h.id = r.household_id "
+                      "WHERE r.shared = 1 AND r.household_id != ? ORDER BY h.system DESC, r.name",
+                      (user["household_id"],)).fetchall()
+    tips = [{**to_dict(r), "source": "tips"} for r in bank if r["name"].lower() not in all_names]
     out = own + tips
     if tag.strip():
         out = [r for r in out if tag.strip().lower() in (t.lower() for t in r["tags"])]
@@ -83,10 +88,10 @@ def suggestions(request: Request, count: int = 5, tag: str = "", user=Depends(cu
 def create_recipe(data: RecipeIn, request: Request, user=Depends(current_user)):
     db = request.app.state.db
     rid = db.execute(
-        "INSERT INTO recipes (household_id, name, emoji, ingredients, instructions, tags) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO recipes (household_id, name, emoji, ingredients, instructions, tags, shared, author_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (user["household_id"], data.name.strip(), data.emoji, _clean(data.ingredients),
-         data.instructions, _clean(data.tags))).lastrowid
+         data.instructions, _clean(data.tags), int(data.shared), user["id"])).lastrowid
     return to_dict(get_owned(db, rid, user["household_id"]))
 
 
@@ -99,9 +104,9 @@ def get_recipe(rid: int, request: Request, user=Depends(current_user)):
 def update_recipe(rid: int, data: RecipeIn, request: Request, user=Depends(current_user)):
     db = request.app.state.db
     get_owned(db, rid, user["household_id"])
-    db.execute("UPDATE recipes SET name=?, emoji=?, ingredients=?, instructions=?, tags=? WHERE id=?",
+    db.execute("UPDATE recipes SET name=?, emoji=?, ingredients=?, instructions=?, tags=?, shared=? WHERE id=?",
                (data.name.strip(), data.emoji, _clean(data.ingredients), data.instructions,
-                _clean(data.tags), rid))
+                _clean(data.tags), int(data.shared), rid))
     return to_dict(get_owned(db, rid, user["household_id"]))
 
 
