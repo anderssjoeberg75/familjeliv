@@ -3,7 +3,10 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from datetime import date, timedelta
+
 from app.auth import current_user
+from app.catalog import CATALOG
 
 router = APIRouter(prefix="/api/recipes")
 
@@ -47,6 +50,33 @@ def list_recipes(request: Request, q: str = "", user=Depends(current_user)):
         recipes = [r for r in recipes
                    if needle in r["name"].lower() or any(needle in t.lower() for t in r["tags"])]
     return {"recipes": recipes}
+
+
+@router.get("/suggestions")
+def suggestions(request: Request, count: int = 5, tag: str = "", user=Depends(current_user)):
+    """Dinner tips: the household's own recipes that have not been planned in the last three weeks
+    (longest since last time first), then dishes from the built-in catalog."""
+    db = request.app.state.db
+    since = (date.today() - timedelta(days=21)).isoformat()
+    rows = db.execute(
+        "SELECT r.*, MAX(m.date) AS last_planned FROM recipes r "
+        "LEFT JOIN meals m ON m.recipe_id = r.id AND m.household_id = r.household_id "
+        "WHERE r.household_id = ? GROUP BY r.id "
+        "HAVING last_planned IS NULL OR last_planned < ? "
+        "ORDER BY last_planned IS NOT NULL, last_planned, r.name",
+        (user["household_id"], since)).fetchall()
+    own = []
+    for r in rows:
+        d = to_dict(r)
+        d.pop("last_planned", None)
+        own.append({**d, "source": "egna"})
+    all_names = {r["name"].lower() for r in db.execute(
+        "SELECT name FROM recipes WHERE household_id = ?", (user["household_id"],))}
+    tips = [{**c, "id": None, "source": "tips"} for c in CATALOG if c["name"].lower() not in all_names]
+    out = own + tips
+    if tag.strip():
+        out = [r for r in out if tag.strip().lower() in (t.lower() for t in r["tags"])]
+    return {"suggestions": out[:max(1, min(count, 50))]}
 
 
 @router.post("", status_code=201)

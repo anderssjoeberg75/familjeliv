@@ -40,6 +40,20 @@ MIGRATIONS = [
         PRIMARY KEY (household_id, date)
     );
     """,
+    """
+    CREATE TABLE shopping_items (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES households(id),
+        name TEXT NOT NULL,
+        quantity TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL,
+        checked INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT '',
+        source_key TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE UNIQUE INDEX shopping_source_key ON shopping_items (household_id, source_key);
+    """,
 ]
 
 

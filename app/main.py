@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import db as database
-from app.routers import auth as auth_routes, meals, recipes
+from app.routers import auth as auth_routes, meals, recipes, shopping
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -24,4 +24,5 @@ def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -
     app.include_router(auth_routes.router)
     app.include_router(recipes.router)
     app.include_router(meals.router)
+    app.include_router(shopping.router)
     return app
