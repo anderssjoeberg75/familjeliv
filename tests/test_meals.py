@@ -55,3 +55,9 @@ def test_week_crossing_year_boundary(client, user):
     days = client.get("/api/meals?week=2026-W53").json()["days"]
     assert days[0]["date"] == "2026-12-28"
     assert days[-1]["date"] == "2027-01-03"
+
+
+def test_meal_date_outside_allowed_years_is_rejected(client, user):
+    """Bugg #8: datum nära år 1 och 9999 ska avvisas i stället för att kunna ge 500."""
+    assert client.put("/api/meals/0001-01-01", json={"title": "x"}).status_code == 422
+    assert client.get("/api/meals?week=9999-W52").status_code == 422

@@ -66,3 +66,13 @@ def test_skipped_dates_are_left_out():
 def test_unknown_repeat_rejected():
     with pytest.raises(ValueError):
         occ("2026-12-03", "hourly", "2026-12-01", "2026-12-31")
+
+
+def test_occurrences_stop_at_the_last_representable_date():
+    """Bugg #8: d += timedelta passerade date.max och gav OverflowError."""
+    from datetime import date
+    from app.recurrence import occurrences
+    assert occurrences(date(9999, 12, 30), "daily", date(9999, 12, 1), date(9999, 12, 31)) == \
+        [date(9999, 12, 30), date(9999, 12, 31)]
+    assert occurrences(date(9999, 12, 1), "weekly", date(9999, 12, 1), date(9999, 12, 31))[-1] == date(9999, 12, 29)
+    assert occurrences(date(9999, 1, 31), "monthly", date(9999, 1, 1), date(9999, 12, 31))[-1] == date(9999, 12, 31)

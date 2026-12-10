@@ -44,3 +44,16 @@ def test_other_household_cannot_see_or_edit_events(client, user):
 
 def test_events_require_login(client):
     assert client.get("/api/events?start=2026-12-01&end=2026-12-31").status_code == 401
+
+
+def test_list_events_far_past_range_is_422(client, user):
+    """Bugg #8: start=0001-01-01 gav OverflowError (500) i s - timedelta(days=366)."""
+    assert client.get("/api/events?start=0001-01-01&end=0001-01-02").status_code == 422
+
+
+def test_create_event_outside_allowed_years_is_rejected(client, user):
+    """Bugg #8: en daglig händelse år 9999 kraschade kalendervyn för hela hushållet."""
+    for field in ({"date": "9999-12-30"}, {"date": "2026-12-10", "end_date": "9999-01-01"},
+                  {"date": "2026-12-10", "repeat": "daily", "repeat_until": "9999-01-01"}):
+        r = client.post("/api/events", json={"title": "x", **field})
+        assert r.status_code == 422, field
