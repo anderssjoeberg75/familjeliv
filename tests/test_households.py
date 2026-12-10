@@ -183,3 +183,38 @@ def test_households_do_not_share_invite_codes(client, user):
 
 def test_household_requires_login(client):
     assert client.get("/api/household").status_code == 401
+
+
+def test_removed_member_cannot_rejoin_with_old_invite_code(client, user):
+    """Bugg #1: inbjudningskoden byttes inte när en medlem togs bort, så den borttagna personen
+    kunde registrera sig igen med koden och läsa all hushållets data."""
+    code = household(client)["invite_code"]
+    from fastapi.testclient import TestClient
+    other = TestClient(client.app)
+    tobbe_id = join(other, code).json()["user"]["id"]
+    assert client.delete(f"/api/household/members/{tobbe_id}").status_code == 204
+    again = TestClient(client.app)
+    r = join(again, code, email="tobbe2@example.com")
+    assert r.status_code == 422
+    assert again.get("/api/shopping").status_code == 401
+
+
+def test_removing_member_renews_invite_code(client, user):
+    """Bugg #1: efter borttagning ska admin se en ny kod som fungerar."""
+    code = household(client)["invite_code"]
+    from fastapi.testclient import TestClient
+    tobbe_id = join(TestClient(client.app), code).json()["user"]["id"]
+    client.delete(f"/api/household/members/{tobbe_id}")
+    new = household(client)["invite_code"]
+    assert new != code
+    assert join(TestClient(client.app), new, email="sickan@example.com").status_code == 201
+
+
+def test_member_does_not_see_invite_code(client, user):
+    """Bugg #1: alla medlemmar såg inbjudningskoden; nu bara administratörer."""
+    code = household(client)["invite_code"]
+    from fastapi.testclient import TestClient
+    member = TestClient(client.app)
+    join(member, code)
+    assert household(member)["invite_code"] is None
+    assert household(client)["invite_code"] == code

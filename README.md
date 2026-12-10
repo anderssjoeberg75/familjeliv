@@ -29,7 +29,10 @@ samma modell som HealthChat):
   tider, upprepningsregler och avbockningar (behövs för att söka i kalendern), samt recept som
   medvetet delats i den gemensamma **receptbanken**.
 - **Glömt lösenord kan inte återställas** – då går nyckeln inte att låsa upp. En administratör kan
-  i stället lägga till personen igen. När en medlem tas bort raderas dennes inlåsta nyckel.
+  i stället lägga till personen igen. När en medlem tas bort raderas dennes inlåsta nyckel och
+  inbjudningskoden byts, så att personen inte kan gå med igen. Bara administratörer ser koden.
+  Hushållsnyckeln byts inte: den som en gång varit medlem skulle i teorin kunna läsa en läckt
+  kopia av databasen.
 - Databaser skapade före krypteringen kan inte uppgraderas: radera `data/familjeliv.db` och skapa
   hushållet på nytt.
 
