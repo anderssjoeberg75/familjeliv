@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import db as database
-from app.routers import auth as auth_routes, events, meals, notes, recipebank, recipes, shopping
+from app.routers import auth as auth_routes, events, household, meals, notes, recipebank, recipes, shopping
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
@@ -24,6 +24,7 @@ def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -
     app.state.secure_cookies = secure_cookies
 
     app.include_router(auth_routes.router)
+    app.include_router(household.router)
     app.include_router(recipes.router)
     app.include_router(recipebank.router)
     app.include_router(meals.router)

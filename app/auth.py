@@ -55,10 +55,19 @@ def current_user(request: Request) -> dict:
     db = request.app.state.db
     if token:
         row = db.execute(
-            "SELECT u.id, u.household_id, u.name, u.email, u.color FROM sessions s "
-            "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
+            "SELECT u.id, u.household_id, u.name, u.email, u.color, u.role, h.name AS household_name "
+            "FROM sessions s JOIN users u ON u.id = s.user_id JOIN households h ON h.id = u.household_id "
+            "WHERE s.token_hash = ? AND s.expires_at > ?",
             (_digest(token), datetime.now(timezone.utc).isoformat()),
         ).fetchone()
         if row:
             return dict(row)
     raise HTTPException(status_code=401, detail="Inte inloggad")
+
+
+def require_admin(request: Request) -> dict:
+    """FastAPI dependency: the logged-in user, who must be an admin of their household."""
+    user = current_user(request)
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Bara hushållets administratörer kan göra det")
+    return user

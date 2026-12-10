@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app import auth
+from app.db import new_invite_code
 
 router = APIRouter(prefix="/api")
 
@@ -13,6 +14,7 @@ class Register(BaseModel):
     email: str = Field(min_length=3, max_length=200, pattern=r"^[^@\s]+@[^@\s]+$")
     password: str = Field(min_length=8, max_length=200)
     household: str = Field(default="Familjen", min_length=1, max_length=80)
+    invite_code: str | None = Field(default=None, max_length=40)
 
 
 class NewMember(BaseModel):
@@ -35,7 +37,7 @@ class Login(BaseModel):
 
 
 def _public(row) -> dict:
-    return {k: row[k] for k in ("id", "household_id", "name", "email", "color")}
+    return {k: row[k] for k in ("id", "household_id", "name", "email", "color", "role")}
 
 
 def _start_session(request: Request, response: Response, user_id: int) -> None:
@@ -45,13 +47,13 @@ def _start_session(request: Request, response: Response, user_id: int) -> None:
                         max_age=auth.SESSION_DAYS * 86400)
 
 
-def _insert_user(db, household_id: int, data) -> int:
+def _insert_user(db, household_id: int, data, role: str = "member") -> int:
     count = db.execute("SELECT COUNT(*) FROM users WHERE household_id = ?", (household_id,)).fetchone()[0]
     try:
         return db.execute(
-            "INSERT INTO users (household_id, name, email, password_hash, color) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO users (household_id, name, email, password_hash, color, role) VALUES (?, ?, ?, ?, ?, ?)",
             (household_id, data.name.strip(), data.email.strip(), auth.hash_password(data.password),
-             PALETTE[count % len(PALETTE)]),
+             PALETTE[count % len(PALETTE)], role),
         ).lastrowid
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="E-postadressen används redan")
@@ -62,9 +64,18 @@ def register(data: Register, request: Request, response: Response):
     db = request.app.state.db
     if db.execute("SELECT 1 FROM users WHERE email = ?", (data.email.strip(),)).fetchone():
         raise HTTPException(status_code=409, detail="E-postadressen används redan")
-    household_id = db.execute("INSERT INTO households (name) VALUES (?)",
-                              (data.household.strip(),)).lastrowid
-    user_id = _insert_user(db, household_id, data)
+    if data.invite_code and data.invite_code.strip():
+        # Join an existing household: the new login is linked to it as an ordinary member.
+        code = data.invite_code.strip().upper()
+        row = db.execute("SELECT id FROM households WHERE invite_code = ? AND system = 0", (code,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=422, detail="Ogiltig inbjudningskod")
+        user_id = _insert_user(db, row["id"], data, role="member")
+    else:
+        # Create a new household; whoever creates it is its first admin.
+        household_id = db.execute("INSERT INTO households (name, invite_code) VALUES (?, ?)",
+                                  (data.household.strip(), new_invite_code())).lastrowid
+        user_id = _insert_user(db, household_id, data, role="admin")
     _start_session(request, response, user_id)
     return {"user": _public(db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())}
 
@@ -99,7 +110,7 @@ def list_users(request: Request, user=Depends(auth.current_user)):
 
 
 @router.post("/users", status_code=201)
-def add_member(data: NewMember, request: Request, user=Depends(auth.current_user)):
+def add_member(data: NewMember, request: Request, user=Depends(auth.require_admin)):
     db = request.app.state.db
     user_id = _insert_user(db, user["household_id"], data)
     return {"user": _public(db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())}
