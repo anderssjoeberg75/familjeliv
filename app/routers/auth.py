@@ -61,7 +61,7 @@ def without_key(user: dict) -> dict:
 
 def _start_session(request: Request, response: Response, user_id: int, dek: bytes) -> None:
     token = auth.create_session(request.app.state.db, user_id, dek)
-    response.set_cookie(auth.COOKIE, token, httponly=True, samesite="lax",
+    response.set_cookie(auth.cookie_name(request), token, path="/", httponly=True, samesite="lax",
                         secure=request.app.state.secure_cookies,
                         max_age=auth.SESSION_DAYS * 86400)
 
@@ -136,10 +136,10 @@ def login(data: Login, request: Request, response: Response):
 
 @router.post("/auth/logout", status_code=204)
 def logout(request: Request, response: Response):
-    token = request.cookies.get(auth.COOKIE)
+    token = request.cookies.get(auth.cookie_name(request))
     if token:
         auth.delete_session(request.app.state.db, token)
-    response.delete_cookie(auth.COOKIE)
+    response.delete_cookie(auth.cookie_name(request), path="/", secure=request.app.state.secure_cookies)
 
 
 @router.post("/auth/password", status_code=204)
@@ -155,7 +155,7 @@ def change_password(data: PasswordChange, request: Request, user=Depends(auth.cu
     with db.transaction():
         db.execute("UPDATE users SET password_hash = ?, key_salt = ?, wrapped_key = ? WHERE id = ?",
                    (password_hash, salt, wrapped, user["id"]))
-        auth.delete_user_sessions(db, user["id"], keep_token=request.cookies.get(auth.COOKIE))
+        auth.delete_user_sessions(db, user["id"], keep_token=request.cookies.get(auth.cookie_name(request)))
     return Response(status_code=204)
 
 
@@ -163,7 +163,7 @@ def change_password(data: PasswordChange, request: Request, user=Depends(auth.cu
 def logout_all(request: Request, response: Response, user=Depends(auth.current_user)):
     """Ends every session of the user, on all devices (e.g. after losing a phone)."""
     auth.delete_user_sessions(request.app.state.db, user["id"])
-    response.delete_cookie(auth.COOKIE)
+    response.delete_cookie(auth.cookie_name(request), path="/", secure=request.app.state.secure_cookies)
 
 
 @router.get("/auth/me")

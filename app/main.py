@@ -10,6 +10,17 @@ from app import db as database
 from app.routers import auth as auth_routes, events, household, meals, notes, recipebank, recipes, shopping, widgets
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
+DEFAULT_PORT = 8765  # not uvicorn's 8000, which other development servers often take
+
+
+def server_options(env=os.environ) -> dict:
+    """Where `python -m app` listens: FAMILJELIV_HOST (default 127.0.0.1) and FAMILJELIV_PORT."""
+    raw = env.get("FAMILJELIV_PORT", str(DEFAULT_PORT))
+    if not raw.isdigit() or not 1 <= int(raw) <= 65535:
+        raise SystemExit(f"FAMILJELIV_PORT måste vara ett portnummer 1–65535, inte {raw!r}")
+    return {"host": env.get("FAMILJELIV_HOST", "127.0.0.1"), "port": int(raw)}
+
+
 MAX_BODY = 1024 * 1024  # bytes; nothing the app accepts is anywhere near this
 CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'")
@@ -18,10 +29,13 @@ CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googl
 def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -> FastAPI:
     db_path = db_path or os.environ.get("FAMILJELIV_DB", "data/familjeliv.db")
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    app = FastAPI(title="Familjeliv")
+    # The API documentation lists every endpoint; it is off unless asked for (development).
+    docs = os.environ.get("FAMILJELIV_API_DOCS", "0") == "1"
+    app = FastAPI(title="Familjeliv", docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
+                  openapi_url="/openapi.json" if docs else None)
     app.state.db = database.connect(db_path)
-    if secure_cookies is None:
-        secure_cookies = os.environ.get("FAMILJELIV_SECURE_COOKIES", "0") == "1"
+    if secure_cookies is None:  # Secure unless turned off (plain http on localhost while developing)
+        secure_cookies = os.environ.get("FAMILJELIV_SECURE_COOKIES", "1") != "0"
     app.state.secure_cookies = secure_cookies
 
     app.include_router(auth_routes.router)
@@ -45,6 +59,8 @@ def create_app(db_path: str | None = None, secure_cookies: bool | None = None) -
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = CSP
+        if secure_cookies:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
 
     @app.get("/", include_in_schema=False)

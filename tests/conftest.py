@@ -10,7 +10,8 @@ crypto.KDF_PARAMS = {"time_cost": 1, "memory_cost": 8 * 1024, "parallelism": 1}
 
 @pytest.fixture
 def app(tmp_path):
-    app = create_app(db_path=str(tmp_path / "test.db"))
+    # Plain http in tests (TestClient talks to http://testserver); production defaults to Secure.
+    app = create_app(db_path=str(tmp_path / "test.db"), secure_cookies=False)
     yield app
     app.state.db.close()
 

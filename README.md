@@ -76,18 +76,27 @@ samma modell som HealthChat):
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-uvicorn app.main:create_app --factory --reload
+FAMILJELIV_SECURE_COOKIES=0 python -m app
 ```
 
-Öppna http://localhost:8000, välj **Skapa ett hushåll** och lägg sedan till resten av familjen
-under *Användare*.
+Öppna http://localhost:8765, välj **Skapa ett hushåll** och lägg sedan till resten av familjen
+under *Användare*. (`FAMILJELIV_SECURE_COOKIES=0` behövs bara lokalt över vanlig http.)
+
+Under utveckling, med omstart vid ändringar och API-dokumentationen på `/docs`:
+
+```bash
+FAMILJELIV_SECURE_COOKIES=0 FAMILJELIV_API_DOCS=1 uvicorn app.main:create_app --factory --reload --port 8765
+```
 
 Inställningar (miljövariabler):
 
 | Variabel | Standard | Betydelse |
 |---|---|---|
+| `FAMILJELIV_PORT` | `8765` | Port som `python -m app` lyssnar på |
+| `FAMILJELIV_HOST` | `127.0.0.1` | Adress som `python -m app` lyssnar på (`0.0.0.0` för hela nätverket) |
 | `FAMILJELIV_DB` | `data/familjeliv.db` | Sökväg till SQLite-databasen |
-| `FAMILJELIV_SECURE_COOKIES` | `0` | Sätt `1` bakom HTTPS |
+| `FAMILJELIV_SECURE_COOKIES` | `1` | Sessionscookien är `Secure` (med `__Host-`-prefix) och HSTS skickas. Sätt `0` för vanlig http lokalt |
+| `FAMILJELIV_API_DOCS` | `0` | Sätt `1` för att visa API-dokumentationen på `/docs` |
 
 ## Tester (TDD)
 

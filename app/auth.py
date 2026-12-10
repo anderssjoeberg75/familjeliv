@@ -11,6 +11,13 @@ from fastapi import HTTPException, Request
 from app import crypto
 
 COOKIE = "fl_session"
+# Over HTTPS the cookie gets the __Host- prefix: the browser then only accepts it with Secure, for
+# this exact host and path /, so a sibling subdomain cannot plant or overwrite it.
+SECURE_COOKIE = "__Host-" + COOKIE
+
+
+def cookie_name(request: Request) -> str:
+    return SECURE_COOKIE if request.app.state.secure_cookies else COOKIE
 SESSION_DAYS = 30
 _hasher = PasswordHasher()
 # Verified against when the email is unknown, so a wrong email takes as long as a wrong password.
@@ -72,7 +79,7 @@ def public_user(row, dek: bytes) -> dict:
 def current_user(request: Request) -> dict:
     """FastAPI dependency: the logged-in user, or 401. user["dek"] is the household key, unlocked
     with the session cookie; it stays on the server."""
-    token = request.cookies.get(COOKIE)
+    token = request.cookies.get(cookie_name(request))
     db = request.app.state.db
     if token:
         row = db.execute(
