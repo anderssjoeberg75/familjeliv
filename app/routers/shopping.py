@@ -8,7 +8,7 @@ from app import crypto
 from app.auth import current_user
 from app.dates import current_iso_week, week_days
 from app.routers.recipes import read_fields
-from app.shopping_logic import categorize, split_quantity
+from app.shopping_logic import categorize, split_items, split_quantity
 
 router = APIRouter(prefix="/api/shopping")
 
@@ -58,7 +58,7 @@ def list_items(request: Request, user=Depends(current_user)):
 
 @router.post("", status_code=201)
 def add_items(data: ItemIn, request: Request, user=Depends(current_user)):
-    parts = [p.strip() for p in data.name.split(",") if p.strip()]
+    parts = split_items(data.name)
     if not parts:
         raise HTTPException(status_code=422, detail="Skriv vad som ska handlas")
     return {"items": [insert_item(request.app.state.db, user, p) for p in parts]}

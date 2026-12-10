@@ -30,3 +30,11 @@ def test_categorize(name, category):
 ])
 def test_split_quantity(text, quantity, name):
     assert split_quantity(text) == (quantity, name)
+
+
+def test_split_items_keeps_decimal_comma():
+    """Bugg #7: "1,5 dl grädde" delades vid decimalkommat och blev två varor."""
+    from app.shopping_logic import split_items
+    assert split_items("1,5 dl grädde, mjölk") == ["1,5 dl grädde", "mjölk"]
+    assert split_items("mjölk,bröd") == ["mjölk", "bröd"]
+    assert split_items("  , ,") == []

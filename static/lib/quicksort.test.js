@@ -78,3 +78,7 @@ test('empty input gives nothing', () => {
 test('resolveDate returns null when there is no date', () => {
   assert.equal(resolveDate('köp mjölk', TODAY), null);
 });
+
+test('a decimal comma does not split an entry (bug #7)', () => {
+  assert.deepEqual(sort('1,5 dl grädde, mjölk').map((s) => s.text), ['1,5 dl grädde', 'mjölk']);
+});

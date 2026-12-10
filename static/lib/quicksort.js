@@ -101,7 +101,7 @@
   }
 
   function sortText(text, today = new Date(), members = []) {
-    return text.split(/[,\n]+/).map((p) => p.trim()).filter(Boolean)
+    return text.split(/\n+|(?<!\d),|,(?!\d)/).map((p) => p.trim()).filter(Boolean)
       .flatMap((p) => classify(p, today, members));
   }
 

@@ -86,3 +86,9 @@ def test_from_meals_is_idempotent(client, user):
 
 def test_shopping_requires_login(client):
     assert client.get("/api/shopping").status_code == 401
+
+
+def test_decimal_comma_quantity_is_one_item(client, user):
+    """Bugg #7: "1,5 dl grädde" blev två varor ("1" och "5 dl grädde")."""
+    r = client.post("/api/shopping", json={"name": "1,5 dl grädde"})
+    assert [(i["quantity"], i["name"]) for i in r.json()["items"]] == [("1,5 dl", "grädde")]

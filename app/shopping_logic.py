@@ -39,3 +39,11 @@ def split_quantity(text: str) -> tuple[str, str]:
     if not m:
         return "", text.strip()
     return m.group(1).strip(), m.group(2).strip()
+
+
+# A comma separates items unless it is a decimal comma between two digits ("1,5 dl grädde").
+_ITEM_SEP = re.compile(r"(?<!\d),|,(?!\d)")
+
+
+def split_items(text: str) -> list[str]:
+    return [p.strip() for p in _ITEM_SEP.split(text) if p.strip()]
