@@ -54,6 +54,28 @@ MIGRATIONS = [
     );
     CREATE UNIQUE INDEX shopping_source_key ON shopping_items (household_id, source_key);
     """,
+    """
+    CREATE TABLE events (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES households(id),
+        title TEXT NOT NULL,
+        date TEXT NOT NULL,
+        time TEXT,
+        who TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX events_by_date ON events (household_id, date);
+    CREATE TABLE notes (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES households(id),
+        kind TEXT NOT NULL CHECK (kind IN ('note', 'idea', 'message')),
+        text TEXT NOT NULL,
+        author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        recipient TEXT NOT NULL DEFAULT '',
+        done INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    """,
 ]
 
 
