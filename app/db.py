@@ -21,6 +21,25 @@ MIGRATIONS = [
         expires_at TEXT NOT NULL
     );
     """,
+    """
+    CREATE TABLE recipes (
+        id INTEGER PRIMARY KEY,
+        household_id INTEGER NOT NULL REFERENCES households(id),
+        name TEXT NOT NULL,
+        emoji TEXT NOT NULL DEFAULT '',
+        ingredients TEXT NOT NULL DEFAULT '[]',
+        instructions TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE meals (
+        household_id INTEGER NOT NULL REFERENCES households(id),
+        date TEXT NOT NULL,
+        title TEXT,
+        recipe_id INTEGER REFERENCES recipes(id) ON DELETE SET NULL,
+        PRIMARY KEY (household_id, date)
+    );
+    """,
 ]
 
 
