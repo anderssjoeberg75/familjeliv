@@ -4,6 +4,7 @@
   const QS = window.FLQuickSort;
   const W = window.FLWidgets;
   const E = window.FLErrors;
+  const Inv = window.FLInvite;
   const view = document.getElementById('view');
   const dialog = document.getElementById('dialog');
   const now0 = new Date();
@@ -566,7 +567,7 @@
     const h = await api('/api/household');
     state.members = h.members;
     const admin = h.role === 'admin';
-    const link = admin ? `${location.origin}/login?kod=${encodeURIComponent(h.invite_code)}` : '';
+    const link = admin ? Inv.inviteLink(location.origin, h.invite_code) : '';
     view.innerHTML = `<section class="glass card">
       <div class="card-head"><span>🏡</span><h2>${esc(h.name)}</h2><span class="badge">${h.members.length} ${h.members.length === 1 ? 'medlem' : 'medlemmar'}</span><span class="spacer"></span>
         ${admin ? '<button class="btn ghost small" id="rename">Byt namn</button>' : ''}</div>

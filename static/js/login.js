@@ -45,7 +45,9 @@
       res.status === 422 ? 'Kontrollera e-post och lösenord (minst 8 tecken).' : 'Något gick fel.');
   });
 
-  const code = new URLSearchParams(location.search).get('kod');
+  const code = window.FLInvite.readInviteCode(location);
+  // Keep the code out of the history (and old ?kod= links out of later requests).
+  if (code) history.replaceState(null, '', '/login');
   if (code) { setMode('join'); form.invite_code.value = code; } else setMode('login');
   fetch('/api/auth/me').then((r) => { if (r.ok) location.href = '/'; });
 })();
