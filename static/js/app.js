@@ -3,6 +3,7 @@
   const D = window.FLDates;
   const QS = window.FLQuickSort;
   const W = window.FLWidgets;
+  const E = window.FLErrors;
   const view = document.getElementById('view');
   const dialog = document.getElementById('dialog');
   const now0 = new Date();
@@ -31,7 +32,7 @@
     if (res.status === 401) { location.href = '/login'; throw new Error('401'); }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      const msg = typeof data.detail === 'string' ? data.detail : 'Något gick fel';
+      const msg = E.errorMessage(data, 'Något gick fel');
       toast(msg); throw new Error(msg);
     }
     return res.status === 204 ? null : res.json();
@@ -306,7 +307,7 @@
   async function widget(path) {
     const res = await fetch(path);
     const data = await res.json().catch(() => ({}));
-    return res.ok ? data : { error: typeof data.detail === 'string' ? data.detail : 'Kunde inte hämtas just nu' };
+    return res.ok ? data : { error: E.errorMessage(data, 'Kunde inte hämtas just nu') };
   }
 
   async function loadWidgets() {

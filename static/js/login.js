@@ -41,8 +41,8 @@
     });
     if (res.ok) { location.href = '/'; return; }
     const data = await res.json().catch(() => ({}));
-    error.textContent = typeof data.detail === 'string' ? data.detail
-      : res.status === 422 ? 'Kontrollera e-post och lösenord (minst 8 tecken).' : 'Något gick fel.';
+    error.textContent = window.FLErrors.errorMessage(data,
+      res.status === 422 ? 'Kontrollera e-post och lösenord (minst 8 tecken).' : 'Något gick fel.');
   });
 
   const code = new URLSearchParams(location.search).get('kod');
